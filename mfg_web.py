@@ -239,7 +239,9 @@ class State:
             "nrOn": str((g.ini or {}).get("DLSS5.Enabled", "0")).strip() == "1",
             "nrHook": core.NR_HOOKPOINT.get(str((g.ini or {}).get("DLSS5.HookPoint", "0")).strip(), "自动"),
             "otherDlss5": list(g.other_dlss5 or []),
-            "optiscaler": bool(g.optiscaler),
+            "optiscaler": g.optiscaler or "",
+            "manual": os.path.normcase(g.path) in {
+                os.path.normcase(x) for x in (self.cfg.get("manual") or [])},
             "extraUrl": g.extra_url,
             "extraName": "EldenRingDLSS" if g.extra_url else "",
             "path": g.path,
@@ -445,7 +447,7 @@ def boot_env():
 
     # 只在装好后第一次启动时扫盘；之后直接读上次的快照，保护硬盘也更快
     snap = ST.cfg.get("snapshot")
-    if snap and ST.cfg.get("snapshot_rule", 1) < 4:
+    if snap and ST.cfg.get("snapshot_rule", 1) < 5:
         snap = None            # 判定规则升级（艾尔登法环），旧快照需重算
     if snap and ST.cfg.get("snapshot_gpu") and ST.cfg.get("snapshot_gpu") != ST.gpu.family:
         snap = None            # 换了显卡 / 上次没读到显卡，快照不可信
@@ -487,6 +489,7 @@ def _snapshot():
 def _restore(snap):
     """用上次的快照重建列表，完全不读硬盘"""
     games = []
+    seen = set()
     for d in snap:
         g = core.Game(name=d.get("name", ""), path=d.get("path", ""),
                       library=d.get("library", ""))
@@ -507,6 +510,9 @@ def _restore(snap):
         g.streamline_local = bool(d.get("streamline_local"))
         g.nr_path = d.get("nr_path", "")
         g.other_dlss5 = list(d.get("other_dlss5") or [])
+        # 这几项是目录状态，快照里可能过期，恢复时按当前磁盘重算（很便宜）
+        g.optiscaler = core.detect_optiscaler(g.exe_dir)
+        g.dup_addons = core.dup_addons(g.exe_dir)
         g.reshade = bool(d.get("reshade"))
         g.dlls = {k: {"path": v.get("path", ""),
                       "ver": tuple(v["ver"]) if v.get("ver") else None}
@@ -515,7 +521,9 @@ def _restore(snap):
         g.installed_version = (tuple(d["installed_version"])
                                if d.get("installed_version") else None)
         ignored = {os.path.normcase(x) for x in ST.cfg.get("ignore", [])}
-        if os.path.isdir(g.path) and os.path.normcase(g.path) not in ignored:
+        key = os.path.normcase(g.path)
+        if os.path.isdir(g.path) and key not in ignored and key not in seen:
+            seen.add(key)
             games.append(g)
     return games
 
@@ -570,13 +578,15 @@ def do_scan():
                     mfg_icons.icon_png(g.exe, 32)
                 except Exception:
                     pass
-        # 手动添加的游戏也一并纳入
+        # 手动添加的游戏也一并纳入（已经在扫描结果里的就跳过，避免重复）
+        seen = {os.path.normcase(g.path) for g in games}
         for mp in ST.cfg.get("manual", []):
-            if not os.path.isdir(mp):
+            if not os.path.isdir(mp) or os.path.normcase(mp) in seen:
                 continue
             try:
                 mg = core.Game(name=os.path.basename(mp), path=mp, library="手动")
                 core.analyze(mg, ST.gpu, cache)
+                seen.add(os.path.normcase(mg.path))
                 with ST.lock:
                     ST.games.append(mg)
                     ST.by_path[mg.path] = mg
@@ -587,7 +597,7 @@ def do_scan():
         ST.cfg["cache"] = cache
         ST.cfg["snapshot"] = _snapshot()
         ST.cfg["snapshot_gpu"] = ST.gpu.family
-        ST.cfg["snapshot_rule"] = 4
+        ST.cfg["snapshot_rule"] = 5
         core.save_config(ST.cfg)
     except Exception:
         traceback.print_exc()
@@ -876,9 +886,10 @@ def add_manual_game(path):
     except Exception as e:
         return None, f"分析失败：{e}"
 
+    key = os.path.normcase(g.path)
     with ST.lock:
-        if ST.by_path.get(g.path):
-            ST.games = [x for x in ST.games if x.path != g.path]
+        if any(os.path.normcase(x.path) == key for x in ST.games):
+            ST.games = [x for x in ST.games if os.path.normcase(x.path) != key]
         ST.games.append(g)
         ST.by_path[g.path] = g
         ST.names[g.path] = mfg_names.zh_name(g.name)
@@ -1172,8 +1183,10 @@ def build_report(game):
         add("  早加载      ReShade.ini 无 [ADDON] LoadFromDllMain 设置")
     else:
         add(f"  早加载      LoadFromDllMain={1 if early else 0}")
-    if game.optiscaler:
+    if game.optiscaler == "active":
         add("  ⚠ OptiScaler 已安装（接管了 DLSS / 帧生成，与本插件互斥）")
+    elif game.optiscaler == "leftover":
+        add("  · 只剩 OptiScaler 的配置备份（没有它的 DLL），不影响使用")
     if dups:
         add("  ⚠ 重复插件  " + "、".join(dups))
     add("")
@@ -1198,7 +1211,7 @@ def build_report(game):
         str((mfg_ini or {}).get("DLSS5.HookPoint", "0")).strip(), "自动"))
     add("  前提        仅 D3D12 / Vulkan；D3D11 不支持。开启后必须重启游戏，"
         "否则插件来不及把它放在帧生成之前")
-    if game.optiscaler:
+    if game.optiscaler == "active":
         tips.append("同目录检测到 OptiScaler：它和本插件都想接管 DLSS / Streamline，"
                     "只能留一套。用本插件就先移走 OptiScaler 的 ini / log / 文件夹和代理 DLL")
     if game.other_dlss5:
@@ -1300,7 +1313,7 @@ def build_report(game):
     elif not nr_on:
         tips.append("DLSS 5 运行时已就位，但面板里还没开：DLSS 5 页打开 "
                     "「DLSS 5 neural rendering」，然后重启游戏一次")
-    if game.optiscaler:
+    if game.optiscaler == "active":
         tips.append("同目录检测到 OptiScaler：它和本插件都想接管 DLSS / Streamline，"
                     "只能留一套。用本插件就先移走 OptiScaler 的 ini / log / 文件夹和代理 DLL")
     if game.other_dlss5:

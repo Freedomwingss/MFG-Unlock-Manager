@@ -402,7 +402,7 @@ class Game:
     ini: dict = field(default_factory=dict)         # MFGAdaUnlock.ini 关键设置
     streamline_local: bool = False                  # 面板装的 MFGUnlock-Streamline
     maybe_d3d11: bool = False                       # 静态导入只有 d3d11（可能是延迟加载 d3d12）
-    optiscaler: bool = False                        # 装了 OptiScaler（会接管 DLSS/帧生成）
+    optiscaler: str = ""                            # "active" 装了 / "leftover" 只剩配置
     nr_path: str = ""                               # DLSS 5 神经渲染运行时位置
     other_dlss5: list = field(default_factory=list) # 同目录其它 DLSS 5 插件
 
@@ -885,16 +885,24 @@ def other_dlss5_addons(exe_dir):
 
 
 def detect_optiscaler(exe_dir):
-    """OptiScaler 接管后，游戏目录里通常就没有原生的 nvngx_dlssg.dll 了"""
+    """OptiScaler 接管后，游戏目录里通常就没有原生的 nvngx_dlssg.dll 了。
+
+    返回 "active"（真的在跑）/ "leftover"（只剩 ini 或日志之类的备份）/ ""
+    """
     if not exe_dir or not os.path.isdir(exe_dir):
-        return False
+        return ""
     if os.path.isdir(os.path.join(exe_dir, "OptiScaler")):
-        return True
+        return "active"
     try:
-        low = {f.lower() for f in os.listdir(exe_dir)}
+        files = os.listdir(exe_dir)
     except OSError:
-        return False
-    return any(m in low for m in OPTISCALER_MARKS)
+        return ""
+    low = {f.lower() for f in files}
+    if any(f.endswith(".dll") and "optiscaler" in f for f in low):
+        return "active"
+    if any(m in low for m in OPTISCALER_MARKS):
+        return "leftover"
+    return ""
 
 
 def find_nr_runtime(exe_dir, ini=None):
@@ -1173,7 +1181,7 @@ def judge(gpu, game):
                            "D3D12 / Vulkan，D3D11 游戏（如上古卷轴5）用不了" % what)
             return
         game.verdict = V_NO
-        if game.optiscaler:
+        if game.optiscaler == "active":
             game.reason = ("检测到 OptiScaler：它接管了 DLSS / 帧生成，游戏目录里已经没有"
                            "原生 nvngx_dlssg.dll 与 Streamline，本插件没有可挂的管线。"
                            "两者不要同时用——想试本插件，先移走 OptiScaler"
@@ -1241,8 +1249,10 @@ def _finish(game, gpu):
     elif any(k in low for k in VERIFIED_XEMFG):
         game.verified = "xemfg"
     judge(gpu, game)
-    if game.optiscaler and game.verdict in (V_FULL, V_NEED_DLL, V_FORCE, V_XEMFG):
+    if game.optiscaler == "active" and game.verdict in (V_FULL, V_NEED_DLL, V_FORCE, V_XEMFG):
         game.reason += "；同目录还有 OptiScaler，二者可能抢 Streamline，建议只留一套"
+    elif game.optiscaler == "leftover" and game.verdict in (V_FULL, V_NEED_DLL, V_FORCE, V_XEMFG):
+        game.reason += "；目录里只剩 OptiScaler 的配置备份（没有它的 DLL），不影响使用"
     if game.maybe_d3d11 and game.verdict in (V_FULL, V_NEED_DLL, V_FORCE, V_XEMFG):
         game.reason += ("；主程序静态导入里只有 d3d11.dll：插件只支持 D3D12 / Vulkan，"
                         "若进游戏面板没反应，多半就是 D3D11（请用 Lossless Scaling 这类）")
