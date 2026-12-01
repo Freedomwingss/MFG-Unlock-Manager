@@ -379,11 +379,11 @@ async function pollState() {
     $("#bRs").innerHTML = s.reshadeVer ? `ReShade <b>${s.reshadeVer}</b>` : "ReShade <b>—</b>";
     $("#bPl").innerHTML = s.plugin ? `MFG <b>${s.plugin}</b>` : "MFG <b>—</b>";
     if (s.version) $("#ver").innerHTML = "v" + s.version + "<i class=\"dot\"></i>";
-    $("#ver").classList.toggle("has-new", !!(s.appLatest && s.version && s.appLatest !== s.version));
+    const newer = !!(s.appNewer && s.appLatest);
+    $("#ver").classList.toggle("has-new", newer);
     $("#ver").dataset.tip = "当前版本 v" + (s.version || "—") +
       "<br>点一下打开 GitHub 更新页" +
-      (s.appLatest && s.version && s.appLatest !== s.version
-        ? "<br><b>有新版本 v" + s.appLatest + " 可下载</b>" : "<br>已是最新版本");
+      (newer ? "<br><b>有新版本 v" + s.appLatest + " 可下载</b>" : "<br>已是最新版本");
     renderLibs(s.libraries);
     updateProgress(s.progress);
     if (s.scanning !== lastScanFlag) { lastScanFlag = s.scanning; scanning = s.scanning; renderRows(); }

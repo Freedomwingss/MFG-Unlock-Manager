@@ -146,6 +146,15 @@ def _psid(gpu_name):
 SELF_REPO = "Freedomwingss/MFG-Unlock-Manager"
 
 
+def self_update_loop(interval=1800):
+    """每半小时复核一次：可能启动时新版本还没发布，或者 API 命中缓存"""
+    while not ST.exiting:
+        time.sleep(interval)
+        v = self_update_check()
+        if v:
+            ST.self_latest = v
+
+
 def self_update_check():
     """读本项目在 GitHub 的最新 release，用于版本号上的红点"""
     try:
@@ -188,6 +197,28 @@ def resource_path(rel):
 
 def vstr(v):
     return core.version_str(v) if v else ""
+
+
+def vtuple(s):
+    """'1.1.0' / 'v1.0.13' -> (1, 1, 0)，用于比较，别拿字符串比"""
+    out = []
+    for part in (s or "").lstrip("vV").split("."):
+        try:
+            out.append(int(part))
+        except ValueError:
+            out.append(0)
+    return tuple(out) or (0,)
+
+
+def ver_newer(latest, current):
+    """远端版本是否真的比当前新"""
+    if not latest or not current:
+        return False
+    a, b = list(vtuple(latest)), list(vtuple(current))
+    n = max(len(a), len(b))
+    a += [0] * (n - len(a))
+    b += [0] * (n - len(b))
+    return a > b
 
 
 class State:
@@ -286,6 +317,7 @@ class State:
                 "progress": self.progress,
                 "version": core.APP_VERSION,
                 "appLatest": getattr(ST, "self_latest", ""),
+                "appNewer": ver_newer(getattr(ST, "self_latest", ""), core.APP_VERSION),
                 "appRepo": SELF_REPO,
             }
 
@@ -442,6 +474,7 @@ def boot_env():
         time.sleep(1.2)
         ST.gpu = core.detect_gpu()
     ST.self_latest = self_update_check()
+    spawn(self_update_loop)
     ST.plugin = _retry(core.fetch_latest_release) or ST.plugin
     ST.reshade_ver = _retry(reshade.latest_version, 2) or ST.reshade_ver
     ST.dlssg = _retry(mfg_dlssg.latest, 2) or ST.dlssg
