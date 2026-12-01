@@ -164,6 +164,20 @@ def install(game, entry, progress=None):
                   f"位置：{target}" + (f"\n原文件备份：{backup}" if backup else ""))
 
 
+def last_backup(game):
+    """最近一次替换 nvngx_dlssg.dll 时留下的原文件（没有则空）"""
+    safe = "".join(ch if ch.isalnum() else "_" for ch in game.name)[:30]
+    if not os.path.isdir(BACKUP_DIR):
+        return ""
+    cands = sorted([d for d in os.listdir(BACKUP_DIR)
+                    if d.endswith("_dlssg_" + safe)], reverse=True)
+    for c in cands:
+        p = os.path.join(BACKUP_DIR, c, DLL_NAME)
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
 def restore(game):
     """把备份里的 dll 还回去（找最新一份该游戏的备份）"""
     if not os.path.isdir(BACKUP_DIR):

@@ -667,6 +667,10 @@ def job_install(path, with_reshade):
                 ok, msg = mfg_dlssg.install(g, entry, ST.push_progress)
                 if ok:
                     notes.append(msg)
+                    tgt = (g.dlls.get("nvngx_dlssg.dll") or {}).get("path") \
+                        or os.path.join(g.exe_dir, "nvngx_dlssg.dll")
+                    if os.path.isfile(tgt):
+                        core.mark_installed(g, files=[(tgt, mfg_dlssg.last_backup(g))])
                     g.dlls = core.scan_dlls(g.path)
                     core.judge(ST.gpu, g)
                 else:
@@ -687,6 +691,13 @@ def job_install(path, with_reshade):
                 g.reshade_ver = tuple(int(x) for x in rv.split("."))
             except Exception:
                 g.reshade_ver = None
+            # 记账：这两样是本工具放进去的，卸载要能干净带走
+            proxy, _ = reshade.find_deployed(g.exe_dir)
+            marks = [(proxy, "")] if proxy else []
+            ini_p = os.path.join(g.exe_dir, "ReShade.ini")
+            if os.path.isfile(ini_p):
+                marks.append((ini_p, ""))
+            core.mark_installed(g, files=marks)
             notes.append(msg)
 
         ST.set_progress("plugin", "正在下载解锁插件…", 0, 0, True)
@@ -732,15 +743,26 @@ def job_uninstall(path):
         ST.set_progress("error", "找不到该游戏", 0, 0, False)
         return
     notes = []
-    ok, msg = core.uninstall(g)
-    if msg:
-        notes.append(msg)
+    # 先按 ReShade 自己的清单撤宿主，再由 core 按安装清单逐项还原
     if g.reshade:
         rok, rmsg = reshade.uninstall(g.exe_dir)
         if rok:
             g.reshade = False
             g.reshade_ver = None
             notes.append(rmsg)
+    # 老版本没留清单：如果 DLSS-G 有备份，先把原始版本还回去
+    if not core.has_manifest(g):
+        try:
+            rok2, rmsg2 = mfg_dlssg.restore(g)
+            if rok2:
+                notes.append(rmsg2)
+        except Exception:
+            pass
+    ok, msg = core.uninstall(g)
+    if msg:
+        notes.append(msg)
+    g.dlls = core.scan_dlls(g.path)
+    core.judge(ST.gpu, g)
     ST.set_progress("done" if ok else "error", "\n".join(notes) or "没有可卸载的内容", 0, 0, False)
 
 
@@ -786,6 +808,10 @@ def job_dlssg(path):
         ST.dlssg = entry
         ok, msg = mfg_dlssg.install(g, entry, ST.push_progress)
         if ok:
+            tgt = (g.dlls.get("nvngx_dlssg.dll") or {}).get("path") \
+                or os.path.join(g.exe_dir, "nvngx_dlssg.dll")
+            if os.path.isfile(tgt):
+                core.mark_installed(g, files=[(tgt, mfg_dlssg.last_backup(g))])
             g.dlls = core.scan_dlls(g.path)
             core.judge(ST.gpu, g)
         ST.set_progress("done" if ok else "error", msg, 0, 0, False)

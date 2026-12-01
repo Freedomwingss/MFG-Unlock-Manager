@@ -1,4 +1,4 @@
-# MFG Unlock Manager · v1.1.3
+# MFG Unlock Manager · v1.1.4
 
 给 Steam 游戏一键安装 / 卸载 **MFGAdaUnlock-RenoDx**（RTX 40 系解锁 DLSS 3×–6× 多帧生成）的本地工具，Web 界面。
 
@@ -36,6 +36,25 @@
 | 网络 | 能访问 GitHub / NVIDIA | 拿不到插件与 ReShade，需手动放置 |
 
 左下角「体检」按钮会逐项检查这些，缺的项后面有下载按钮。
+
+## 安装清单与卸载
+
+`data\manifests\<hash>.json` 记录每次安装写了什么：
+
+```json
+{"path": "F:////...////Total War WARHAMMER III",
+ "files": [{"p": "...\\renodx-mfgunlock.addon64", "b": ""},
+           {"p": "...\\nvngx_dlssg.dll", "b": "...\\backup\\..._dlssg_...\\nvngx_dlssg.dll"}],
+ "dirs": ["...\\MFGUnlock-Streamline"]}
+```
+
+卸载顺序：
+1. ReShade 模块撤掉代理 dll 与 `ReShade.ini`。
+2. 清单里**有备份**的文件：移走当前文件、把备份还原回去（游戏原本的 DLL 回来了）。
+3. 清单里**没备份**的：直接移入本次备份目录（这些是本工具新增的）。
+4. 清单里的目录（`MFGUnlock-Streamline`）整个移走。
+5. Intel 两个 DLL：有 `.bak` 就还原 `.bak`，没有且插件还在（老版本安装）就移走。
+6. 兜底清扫：`MFGAdaUnlock*`、`sl.log`、`MFGAdaUnlock-crash*.dmp`、`ReShade.log` / `ReShade64.log`、`ReShade.ini.bak`、`*.bak` 残留。
 
 ## 安装状态
 

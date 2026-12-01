@@ -96,6 +96,12 @@ HANG_FILE = "MFGAdaUnlock-hang.txt"
 CRASH_FILE = "MFGAdaUnlock-crash.txt"
 INI_FILE = "MFGAdaUnlock.ini"
 
+# 一键安装放进去的 Intel 运行时
+INTEL_FILES = ("libxess_fg.dll", "libxell.dll")
+
+# 安装清单：记录这次到底往游戏目录写了什么，卸载按它逐项还原
+MANIFEST_DIR = os.path.join(APP_DATA, "manifests")
+
 # 上游 1.9+ 的三种帧生成方式（面板里的名字）
 METHODS = ("DLSS-G", "XeMFG", "XeMFG DLSS-G")
 
@@ -1061,6 +1067,7 @@ def place_intel_files(game):
             if os.path.isfile(dp):
                 os.replace(dp, dp + ".bak")
             shutil.copy2(sp, dp)
+            mark_installed(game, files=[(dp, dp + ".bak" if os.path.isfile(dp + ".bak") else "")])
         except OSError as e:
             return False, f"写入 {name} 失败：{e}"
     return (intel_ready(game.exe_dir),
@@ -1860,6 +1867,7 @@ def install_streamline(game, files):
     for name, data in files.items():
         with open(os.path.join(d, name), "wb") as f:
             f.write(data)
+    mark_installed(game, dirs=[d])
     have, missing = streamline_state(game.exe_dir)
     if missing:
         return False, "写入后仍缺：" + "、".join(missing)
@@ -1942,6 +1950,7 @@ def install_intel_runtime(game, files):
                 os.replace(dp, dp + ".bak")
             with open(dp, "wb") as f:
                 f.write(data)
+            mark_installed(game, files=[(dp, dp + ".bak" if os.path.isfile(dp + ".bak") else "")])
         except OSError as e:
             return False, f"写入 {name} 失败：{e}"
     game.xmx_ready = intel_ready(game.exe_dir)
@@ -1972,6 +1981,7 @@ def install(game, src_addon):
         backup = _backup_dir_for(game)
         shutil.copy2(dst, os.path.join(backup, ADDON_NAME))
     shutil.copy2(src_addon, dst)
+    mark_installed(game, files=[(dst, os.path.join(backup, ADDON_NAME) if backup else "")])
     game.installed_version = file_version(dst) or (0, 0, 0, 0)
     msg = f"已安装到 {game.exe_dir}"
     if not game.reshade:
@@ -1986,27 +1996,160 @@ def install(game, src_addon):
     return True, msg, backup
 
 
+def _manifest_file(game):
+    key = hashlib.sha1(os.path.normcase(game.path).encode("utf-8")).hexdigest()[:16]
+    return os.path.join(MANIFEST_DIR, key + ".json")
+
+
+def _load_manifest(game):
+    p = _manifest_file(game)
+    if not os.path.isfile(p):
+        return {"path": game.path, "files": [], "dirs": []}
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        d.setdefault("files", [])
+        d.setdefault("dirs", [])
+        return d
+    except Exception:
+        return {"path": game.path, "files": [], "dirs": []}
+
+
+def has_manifest(game):
+    return os.path.isfile(_manifest_file(game))
+
+
+def _save_manifest(game, d):
+    try:
+        os.makedirs(MANIFEST_DIR, exist_ok=True)
+        with open(_manifest_file(game), "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+    except OSError:
+        pass
+
+
+def mark_installed(game, files=(), dirs=()):
+    """记录这次安装写了哪些文件（以及原文件备份在哪），卸载时逐项还原"""
+    d = _load_manifest(game)
+    have = {os.path.normcase(f["p"]) for f in d["files"]}
+    for p, b in files:
+        if not p or os.path.normcase(p) in have:
+            continue
+        d["files"].append({"p": p, "b": b or ""})
+        have.add(os.path.normcase(p))
+    for p in dirs:
+        if p and p not in d["dirs"]:
+            d["dirs"].append(p)
+    _save_manifest(game, d)
+
+
 def uninstall(game):
-    """把插件文件移入备份目录（不硬删），返回 (ok, message)"""
+    """按安装清单逐项还原/移除，再兜底清扫运行时产物。返回 (ok, message)"""
     if not game.exe_dir:
         return False, "未找到游戏目录"
-    existing = [n for n in MOD_FILES if os.path.isfile(os.path.join(game.exe_dir, n))]
-    # 1.10.1 起面板装的 Streamline 运行时是子文件夹，一并收进备份
-    existing += [d for d in MOD_DIRS
-                 if os.path.isdir(os.path.join(game.exe_dir, d))]
-    if not existing:
-        game.installed_version = None
-        return False, "该目录下没有找到解锁插件文件"
+    exe_dir = game.exe_dir
+    man = _load_manifest(game)
     backup = _backup_dir_for(game)
-    moved = []
-    for n in existing:
+    moved, restored, failed = [], [], []
+
+    def _bag(p):
+        """移进本次备份目录"""
         try:
-            shutil.move(os.path.join(game.exe_dir, n), os.path.join(backup, n))
-            moved.append(n)
+            shutil.move(p, os.path.join(backup, os.path.basename(p)))
+            moved.append(os.path.basename(p))
+            return True
         except Exception as e:
-            return False, f"移动 {n} 失败：{e}"
+            failed.append(f"{os.path.basename(p)}：{e}")
+            return False
+
+    # ① 清单：有备份的还原，没备份的（是我们新增的）直接移走
+    for f in man.get("files", []):
+        p = f.get("p", "")
+        b = f.get("b", "")
+        if not p or not os.path.isfile(p):
+            continue
+        if b and os.path.isfile(b):
+            if _bag(p):
+                try:
+                    shutil.copy2(b, p)
+                    restored.append(os.path.basename(p))
+                except Exception as e:
+                    failed.append(f"还原 {os.path.basename(p)} 失败：{e}")
+        else:
+            _bag(p)
+
+    # ② 清单里的目录（例如 MFGUnlock-Streamline）
+    for d in man.get("dirs", []):
+        if d and os.path.isdir(d):
+            try:
+                shutil.move(d, os.path.join(backup, os.path.basename(d)))
+                moved.append(os.path.basename(d) + os.sep)
+            except Exception as e:
+                failed.append(f"{os.path.basename(d)}：{e}")
+
+    # ③ Intel 运行时：有 .bak 说明是我们换上去的，还原原文件；
+    #    没清单的老版本安装（插件还在）也按我们的文件处理
+    own_intel = (bool(man.get("files")) or bool(game.installed_version)
+                 or os.path.isfile(os.path.join(exe_dir, "ReShade.log")))
+    for n in INTEL_FILES:
+        cur = os.path.join(exe_dir, n)
+        bak = cur + ".bak"
+        if os.path.isfile(bak):
+            if os.path.isfile(cur):
+                _bag(cur)
+            try:
+                os.replace(bak, cur)
+                restored.append(n)
+            except OSError as e:
+                failed.append(f"还原 {n} 失败：{e}")
+        elif os.path.isfile(cur):
+            rec = {os.path.normcase(f["p"]) for f in man.get("files", [])}
+            if os.path.normcase(cur) in rec or own_intel:
+                _bag(cur)
+
+    # ④ 兜底清扫：插件文件、运行时日志、崩溃转储、.bak 残留
+    leftovers = list(MOD_FILES) + list(MOD_DIRS) + [
+        "ReShade.log", "ReShade64.log", "ReShade.ini.bak", "ReShadePreset.ini",
+        "libxess_fg.dll.bak", "libxell.dll.bak",
+    ]
+    for n in leftovers:
+        p = os.path.join(exe_dir, n)
+        if os.path.isdir(p):
+            try:
+                shutil.move(p, os.path.join(backup, n))
+                moved.append(n + os.sep)
+            except Exception as e:
+                failed.append(f"{n}：{e}")
+        elif os.path.isfile(p):
+            _bag(p)
+    try:
+        for f in os.listdir(exe_dir):
+            low = f.lower()
+            if low.startswith(("mfgadaunlock-crash", "mfgunlock", "renodx-mfgunlock")):
+                p = os.path.join(exe_dir, f)
+                if os.path.isfile(p):
+                    _bag(p)
+    except OSError:
+        pass
+
+    # 清单用完就删
+    try:
+        os.remove(_manifest_file(game))
+    except OSError:
+        pass
+
     game.installed_version = None
-    return True, "已卸载 %d 项，备份位于：\n%s" % (len(moved), backup)
+    if not moved and not restored and not failed:
+        return False, "该目录下没有找到本工具安装的文件"
+    msg = []
+    if moved:
+        msg.append("已移出 %d 项" % len(moved))
+    uniq = list(dict.fromkeys(restored))
+    if uniq:
+        msg.append("已还原原始文件 %d 个（%s）" % (len(uniq), "、".join(uniq[:6])))
+    if failed:
+        msg.append("失败 %d 项：%s" % (len(failed), "；".join(failed[:4])))
+    return (not failed), "\n".join(msg) + "\n备份位于：\n" + backup
 
 
 def open_folder(path):
