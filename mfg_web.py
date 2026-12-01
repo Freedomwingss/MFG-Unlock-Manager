@@ -239,6 +239,7 @@ class State:
             "nrOn": str((g.ini or {}).get("DLSS5.Enabled", "0")).strip() == "1",
             "nrHook": core.NR_HOOKPOINT.get(str((g.ini or {}).get("DLSS5.HookPoint", "0")).strip(), "自动"),
             "otherDlss5": list(g.other_dlss5 or []),
+            "optiscaler": bool(g.optiscaler),
             "extraUrl": g.extra_url,
             "extraName": "EldenRingDLSS" if g.extra_url else "",
             "path": g.path,
@@ -1171,6 +1172,8 @@ def build_report(game):
         add("  早加载      ReShade.ini 无 [ADDON] LoadFromDllMain 设置")
     else:
         add(f"  早加载      LoadFromDllMain={1 if early else 0}")
+    if game.optiscaler:
+        add("  ⚠ OptiScaler 已安装（接管了 DLSS / 帧生成，与本插件互斥）")
     if dups:
         add("  ⚠ 重复插件  " + "、".join(dups))
     add("")
@@ -1195,6 +1198,9 @@ def build_report(game):
         str((mfg_ini or {}).get("DLSS5.HookPoint", "0")).strip(), "自动"))
     add("  前提        仅 D3D12 / Vulkan；D3D11 不支持。开启后必须重启游戏，"
         "否则插件来不及把它放在帧生成之前")
+    if game.optiscaler:
+        tips.append("同目录检测到 OptiScaler：它和本插件都想接管 DLSS / Streamline，"
+                    "只能留一套。用本插件就先移走 OptiScaler 的 ini / log / 文件夹和代理 DLL")
     if game.other_dlss5:
         add("  ⚠ 其它插件  " + "、".join(game.other_dlss5) +
             "  —— 本插件的 NR 默认让位（[DLSS5] Coexist=0）")
@@ -1294,6 +1300,9 @@ def build_report(game):
     elif not nr_on:
         tips.append("DLSS 5 运行时已就位，但面板里还没开：DLSS 5 页打开 "
                     "「DLSS 5 neural rendering」，然后重启游戏一次")
+    if game.optiscaler:
+        tips.append("同目录检测到 OptiScaler：它和本插件都想接管 DLSS / Streamline，"
+                    "只能留一套。用本插件就先移走 OptiScaler 的 ini / log / 文件夹和代理 DLL")
     if game.other_dlss5:
         tips.append("同目录有其它 DLSS 5 插件（" + "、".join(game.other_dlss5) +
                     "）：本插件的 NR 默认让位给它，不会同时跑；要用本插件的就移除另一个，"

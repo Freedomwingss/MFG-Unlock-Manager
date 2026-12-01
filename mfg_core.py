@@ -93,6 +93,9 @@ METHODS = ("DLSS-G", "XeMFG", "XeMFG DLSS-G")
 # 1.12 的 DLSS 5 神经渲染：上游不提供、也不下载这个运行时，玩家自备
 NR_DLL = "nvngx_dlssnr.dll"
 
+# OptiScaler 会接管 DLSS / 帧生成，把游戏的 nvngx_* 换成自己的代理
+OPTISCALER_MARKS = ("optiscaler.ini", "optiscaler.log")
+
 DLL_TARGETS = (
     "nvngx_dlssg.dll",
     "sl.dlss_g.dll",
@@ -399,6 +402,7 @@ class Game:
     ini: dict = field(default_factory=dict)         # MFGAdaUnlock.ini 关键设置
     streamline_local: bool = False                  # 面板装的 MFGUnlock-Streamline
     maybe_d3d11: bool = False                       # 静态导入只有 d3d11（可能是延迟加载 d3d12）
+    optiscaler: bool = False                        # 装了 OptiScaler（会接管 DLSS/帧生成）
     nr_path: str = ""                               # DLSS 5 神经渲染运行时位置
     other_dlss5: list = field(default_factory=list) # 同目录其它 DLSS 5 插件
 
@@ -880,6 +884,19 @@ def other_dlss5_addons(exe_dir):
     return sorted(found)
 
 
+def detect_optiscaler(exe_dir):
+    """OptiScaler 接管后，游戏目录里通常就没有原生的 nvngx_dlssg.dll 了"""
+    if not exe_dir or not os.path.isdir(exe_dir):
+        return False
+    if os.path.isdir(os.path.join(exe_dir, "OptiScaler")):
+        return True
+    try:
+        low = {f.lower() for f in os.listdir(exe_dir)}
+    except OSError:
+        return False
+    return any(m in low for m in OPTISCALER_MARKS)
+
+
 def find_nr_runtime(exe_dir, ini=None):
     """DLSS 5 运行时：exe 目录优先，其次 [DLSS5] RuntimePath，最后扫到的副本"""
     if not exe_dir:
@@ -1067,6 +1084,7 @@ def judge(gpu, game):
     game.dup_addons = dup_addons(game.exe_dir)
     game.ini = read_ini(game.exe_dir)
     game.streamline_local = has_streamline_local(game.exe_dir)
+    game.optiscaler = detect_optiscaler(game.exe_dir)
     game.other_dlss5 = other_dlss5_addons(game.exe_dir)
     game.nr_path = find_nr_runtime(game.exe_dir, game.ini)
     gver = game.dlssg_version()
@@ -1155,7 +1173,13 @@ def judge(gpu, game):
                            "D3D12 / Vulkan，D3D11 游戏（如上古卷轴5）用不了" % what)
             return
         game.verdict = V_NO
-        game.reason = "未检测到 DLSS / XeSS 帧生成组件"
+        if game.optiscaler:
+            game.reason = ("检测到 OptiScaler：它接管了 DLSS / 帧生成，游戏目录里已经没有"
+                           "原生 nvngx_dlssg.dll 与 Streamline，本插件没有可挂的管线。"
+                           "两者不要同时用——想试本插件，先移走 OptiScaler"
+                           "（OptiScaler.ini / OptiScaler.log / OptiScaler 文件夹和它的代理 DLL），重扫后再装")
+        else:
+            game.reason = "未检测到 DLSS / XeSS 帧生成组件"
         return
 
     game.verdict = V_NO
@@ -1217,6 +1241,8 @@ def _finish(game, gpu):
     elif any(k in low for k in VERIFIED_XEMFG):
         game.verified = "xemfg"
     judge(gpu, game)
+    if game.optiscaler and game.verdict in (V_FULL, V_NEED_DLL, V_FORCE, V_XEMFG):
+        game.reason += "；同目录还有 OptiScaler，二者可能抢 Streamline，建议只留一套"
     if game.maybe_d3d11 and game.verdict in (V_FULL, V_NEED_DLL, V_FORCE, V_XEMFG):
         game.reason += ("；主程序静态导入里只有 d3d11.dll：插件只支持 D3D12 / Vulkan，"
                         "若进游戏面板没反应，多半就是 D3D11（请用 Lossless Scaling 这类）")
