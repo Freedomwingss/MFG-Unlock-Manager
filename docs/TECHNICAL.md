@@ -1,4 +1,4 @@
-# MFG Unlock Manager · v1.1.2
+# MFG Unlock Manager · v1.1.3
 
 给 Steam 游戏一键安装 / 卸载 **MFGAdaUnlock-RenoDx**（RTX 40 系解锁 DLSS 3×–6× 多帧生成）的本地工具，Web 界面。
 

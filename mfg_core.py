@@ -760,7 +760,8 @@ def scan_dlls(game_dir):
     count = 0
     for root, dirs, files in os.walk(game_dir):
         dirs[:] = [d for d in dirs if d.lower() not in
-                   ("content", "paks", "saved", "movies", "localization", "config", ".git")]
+                   ("content", "paks", "saved", "movies", "localization", "config", ".git",
+                    STREAMLINE_DIR.lower())]        # 插件自带的 Streamline 不算游戏自己的
         for f in files:
             count += 1
             if count > MAX_SCAN_FILES:
@@ -1154,7 +1155,8 @@ def judge(gpu, game):
                     "选「XeMFG DLSS-G」用 Intel 模型。首次启动插件会把自己写进 "
                     "ReShade.ini 的 LoadFromDllMain，需再启动一次游戏；HAGS 必须开启"
                     if pre else "")
-        if has_g and gver and gver >= (310, 0):
+        # 光有 nvngx_dlssg.dll 不算数：没有 Streamline，游戏根本不会去调用帧生成
+        if has_g and gver and gver >= (310, 0) and has_sl:
             game.verdict = V_FULL
             slv = (game.dlls.get("sl.interposer.dll") or {}).get("ver")
             if pre:
@@ -1169,6 +1171,24 @@ def judge(gpu, game):
                 if game.xmx_ready else
                 "Intel 运行时未就位，XeMFG DLSS-G 需在插件面板补 libxess_fg + libxell")
             game.reason = "；".join(p for p in parts if p)
+            return
+        if has_g and gver and gver >= (310, 0) and not has_sl:
+            # 典型：只放了 nvngx_dlssg.dll，或者游戏用 D3D11 代理 mod 喂 DLSS
+            if has_x or has_sr:
+                game.verdict = V_FORCE
+                game.reason = ("目录里有 nvngx_dlssg.dll，但游戏没有 Streamline（不会调用它），"
+                               "所以出不来原生倍率；只能走 XeMFG 后端 + 面板「DLSS-SR 输入」，"
+                               "且插件只支持 D3D12 / Vulkan")
+                try:
+                    if os.path.isfile(os.path.join(game.exe_dir, "dinput8.dll")):
+                        game.reason += ("；目录里的 dinput8.dll 多为 D3D11 游戏的超分代理 mod，"
+                                        "这种路线插件接不了")
+                except OSError:
+                    pass
+            else:
+                game.verdict = V_NO
+                game.reason = ("只有 DLSS-G 的 DLL，没有 Streamline —— 游戏不会调用帧生成，"
+                               "插件没有可挂的管线")
             return
         if has_g:
             game.verdict = V_NEED_DLL
