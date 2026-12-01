@@ -20,6 +20,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import zlib
 from dataclasses import dataclass, field
 
 # --------------------------------------------------------------------------
@@ -82,6 +83,14 @@ MOD_FILES = (
 
 # 1.10.1 起面板可把 Streamline 运行时装到游戏目录的这个子文件夹
 STREAMLINE_DIR = "MFGUnlock-Streamline"
+
+# 上游固定要求 Streamline 2.14.16 的这六个文件，放在 exe 旁边的 MFGUnlock-Streamline
+STREAMLINE_VERSION = "2.14.16"
+STREAMLINE_FILES = (
+    "sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll",
+    "sl.reflex.dll", "sl.pcl.dll", "nvngx_dlssg.dll",
+)
+STREAMLINE_LICENSE = "license.txt"
 MOD_DIRS = (STREAMLINE_DIR,)
 HANG_FILE = "MFGAdaUnlock-hang.txt"
 CRASH_FILE = "MFGAdaUnlock-crash.txt"
@@ -1590,6 +1599,222 @@ def download_release(rel, progress=None):
             _drop_parts(tmp)
             continue
     raise RuntimeError(f"下载失败：{last_err}")
+
+
+# --------------------------------------------------------------------------
+# Streamline 2.14.16 运行库（面板那个 CMD 助手的替代，走镜像 + 只取需要的文件）
+# --------------------------------------------------------------------------
+
+STREAMLINE_URL = ("https://github.com/NVIDIA-RTX/Streamline/releases/download/"
+                  f"v{STREAMLINE_VERSION}/streamline-sdk-v{STREAMLINE_VERSION}.zip")
+
+
+def _range_get(url, a, b, retries=3, timeout=30):
+    last = None
+    for i in range(retries):
+        try:
+            with urllib.request.urlopen(
+                    _request(url, {"Range": f"bytes={a}-{b}"}), timeout=timeout) as r:
+                if getattr(r, "status", 200) not in (200, 206):
+                    raise RuntimeError(f"HTTP {getattr(r, 'status', 0)}")
+                return r.read()
+        except Exception as e:
+            last = e
+            time.sleep(0.6)
+    raise RuntimeError(f"读取失败：{last}")
+
+
+def streamline_candidates():
+    return [STREAMLINE_URL] + [m + STREAMLINE_URL for m in MIRRORS]
+
+
+def pick_fastest(urls, sample=49152, timeout=6):
+    """并发试读一小段，挑最快的源（几百 KB 的样本，别把时间花在测速上）"""
+    import threading as _t
+
+    scores = [0.0] * len(urls)
+
+    def probe(i, u):
+        try:
+            t0 = time.time()
+            data = _range_get(u, 0, sample - 1, retries=1, timeout=timeout)
+            dt = max(time.time() - t0, 0.01)
+            if len(data) >= sample * 0.9:
+                scores[i] = len(data) / dt
+        except Exception:
+            scores[i] = 0.0
+
+    ths = [_t.Thread(target=probe, args=(i, u), daemon=True) for i, u in enumerate(urls)]
+    for t in ths:
+        t.start()
+    for t in ths:
+        t.join(timeout + 3)
+    best = max(range(len(urls)), key=lambda i: scores[i])
+    return urls[best], scores[best]
+
+
+def _zip_rows(url):
+    """返回 (中央目录条目, 文件总大小)。只读尾部 128 KB，不下整个包"""
+    size = _remote_size(url)
+    if not size:
+        raise RuntimeError("取不到文件大小")
+    tail_data = _range_get(url, max(0, size - 131072), size - 1)
+    i = tail_data.rfind(b"PK\x05\x06")
+    if i < 0:
+        raise RuntimeError("不是有效的 zip 包")
+    cd_size = struct.unpack_from("<I", tail_data, i + 12)[0]
+    cd_off = struct.unpack_from("<I", tail_data, i + 16)[0]
+    if not cd_size or not cd_off:
+        raise RuntimeError("zip 目录损坏")
+    cd = _range_get(url, cd_off, cd_off + cd_size - 1)
+    rows, pos = [], 0
+    while pos + 46 <= len(cd) and cd[pos:pos + 4] == b"PK\x01\x02":
+        method = struct.unpack_from("<H", cd, pos + 10)[0]
+        crc = struct.unpack_from("<I", cd, pos + 16)[0]
+        csize = struct.unpack_from("<I", cd, pos + 20)[0]
+        usize = struct.unpack_from("<I", cd, pos + 24)[0]
+        nlen = struct.unpack_from("<H", cd, pos + 28)[0]
+        elen = struct.unpack_from("<H", cd, pos + 30)[0]
+        clen = struct.unpack_from("<H", cd, pos + 32)[0]
+        lho = struct.unpack_from("<I", cd, pos + 42)[0]
+        name = cd[pos + 46:pos + 46 + nlen].decode("utf-8", "ignore")
+        rows.append({"name": name, "method": method, "crc": crc,
+                     "csize": csize, "usize": usize, "lho": lho})
+        pos += 46 + nlen + elen + clen
+    return rows
+
+
+def _local_data_offset(url, row):
+    lh = _range_get(url, row["lho"], row["lho"] + 29)
+    nlen, elen = struct.unpack_from("<H", lh, 26)[0], struct.unpack_from("<H", lh, 28)[0]
+    return row["lho"] + 30 + nlen + elen
+
+
+def _member_targets(rows):
+    """从中央目录里挑出 bin/x64 下那六个 DLL 和 license.txt"""
+    want = set(STREAMLINE_FILES) | {STREAMLINE_LICENSE}
+    picked = []
+    for r in rows:
+        parts = r["name"].split("/")
+        base = parts[-1]
+        if base not in want:
+            continue
+        if base == STREAMLINE_LICENSE:
+            if len(parts) == 1:
+                picked.append(r)
+        elif len(parts) == 3 and parts[0] == "bin" and parts[1] == "x64":
+            picked.append(r)
+    return picked
+
+
+def download_streamline(progress=None):
+    """下载并解出 Streamline 2.14.16 的六个文件，返回 {文件名: 字节}
+
+    只取需要的 5 MB，不是整个 276 MB 的 SDK 包；并发分段，走最快的镜像。
+    """
+    import threading as _t
+    from concurrent.futures import ThreadPoolExecutor
+
+    url, speed = pick_fastest(streamline_candidates())
+    if not speed:
+        raise RuntimeError("所有下载源都不可达")
+    rows = _zip_rows(url)
+    picked = {r["name"].split("/")[-1]: r for r in _member_targets(rows)}
+    missing = [n for n in STREAMLINE_FILES if n not in picked]
+    if missing:
+        raise RuntimeError("压缩包里缺文件：" + "、".join(missing))
+
+    targets = list(picked.values())
+    total = sum(r["csize"] for r in targets)
+    done = {"n": 0}
+    lock = _t.Lock()
+    lock_parts = _t.Lock()
+    parts = {r["name"]: [] for r in targets}
+    errs = []
+
+    def fetch(row, start, end):
+        data = _range_get(url, start, end, retries=3, timeout=40)
+        if len(data) != end - start + 1:
+            raise RuntimeError("分段长度不符")
+        with lock_parts:
+            parts[row["name"]].append((start, data))
+        with lock:
+            done["n"] += len(data)
+            d = done["n"]
+        if progress:
+            progress(min(d, total), total)
+
+    tasks = []
+    for r in targets:
+        off = _local_data_offset(url, r)
+        step = max(256 * 1024, r["csize"] // max(1, (r["csize"] // 1048576) + 1))
+        s = 0
+        while s < r["csize"]:
+            e = min(r["csize"] - 1, s + step - 1)
+            tasks.append((r, off + s, off + e))
+            s = e + 1
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futs = [pool.submit(fetch, r, a, b) for r, a, b in tasks]
+        for f in futs:
+            try:
+                f.result()
+            except Exception as e:
+                errs.append(e)
+    if errs:
+        raise RuntimeError(f"下载失败：{errs[0]}")
+
+    out = {}
+    for name, r in picked.items():
+        blob = b"".join(d for _s, d in sorted(parts[r["name"]]))
+        if len(blob) != r["csize"]:
+            raise RuntimeError(f"{name} 分段拼装失败")
+        if r["method"] == 8:
+            raw = zlib.decompressobj(-15).decompress(blob)
+        elif r["method"] == 0:
+            raw = blob
+        else:
+            raise RuntimeError(f"{name} 压缩方式不支持")
+        if len(raw) != r["usize"] or (zlib.crc32(raw) & 0xFFFFFFFF) != r["crc"]:
+            raise RuntimeError(f"{name} 校验失败")
+        out[name] = raw
+    if progress:
+        progress(total, total)
+    return out
+
+
+def streamline_state(exe_dir):
+    """返回 (已有几个, 缺哪些)"""
+    if not exe_dir:
+        return 0, list(STREAMLINE_FILES)
+    d = os.path.join(exe_dir, STREAMLINE_DIR)
+    missing = [n for n in STREAMLINE_FILES if not os.path.isfile(os.path.join(d, n))]
+    return len(STREAMLINE_FILES) - len(missing), missing
+
+
+def install_streamline(game, files):
+    """写入 exe 目录下的 MFGUnlock-Streamline，旧文件进备份"""
+    if not game.exe_dir or not os.path.isdir(game.exe_dir):
+        return False, "游戏目录不存在"
+    d = os.path.join(game.exe_dir, STREAMLINE_DIR)
+    os.makedirs(d, exist_ok=True)
+    backup = ""
+    existing = [n for n in files if os.path.isfile(os.path.join(d, n))]
+    if existing:
+        backup = _backup_dir_for(game)
+        for n in existing:
+            try:
+                shutil.copy2(os.path.join(d, n), os.path.join(backup, n))
+            except OSError:
+                pass
+    for name, data in files.items():
+        with open(os.path.join(d, name), "wb") as f:
+            f.write(data)
+    have, missing = streamline_state(game.exe_dir)
+    if missing:
+        return False, "写入后仍缺：" + "、".join(missing)
+    return True, f"已写入 {len(files)} 个文件到 {STREAMLINE_DIR}" + (
+        "\n旧文件已备份到：\n" + backup if backup else "")
 
 
 # --------------------------------------------------------------------------

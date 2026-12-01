@@ -5,6 +5,7 @@
 用法：
   python tools/bump_version.py            # 打印当前版本
   python tools/bump_version.py --bump     # 末位 +1，并重新生成 version_info.txt
+  python tools/bump_version.py --set 1.1.0  # 直接指定版本（用于升次版本号）
 """
 import os
 import sys
@@ -76,6 +77,11 @@ def main():
     v = read_version()
     if "--bump" in sys.argv:
         v = bump(v)
+        write_version(v)
+    if "--set" in sys.argv:
+        v = sys.argv[sys.argv.index("--set") + 1]
+        if not all(x.isdigit() for x in v.split(".")) or len(v.split(".")) != 3:
+            raise SystemExit(f"版本号格式要 a.b.c：{v}")
         write_version(v)
     out = render(v)
     print(f"version {v} -> {out}")

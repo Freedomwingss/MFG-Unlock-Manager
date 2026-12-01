@@ -233,6 +233,8 @@ class State:
             "hags": bool(g.hags),
             "dupAddons": list(g.dup_addons or []),
             "slLocal": bool(g.streamline_local),
+            "slHave": core.streamline_state(g.exe_dir)[0],
+            "slNeed": len(core.STREAMLINE_FILES),
             "ini": dict(g.ini or {}),
             "nr": bool(g.nr_path),
             "nrVer": vstr(core.file_version(g.nr_path)) if g.nr_path else "",
@@ -608,7 +610,7 @@ def do_scan():
 
 
 def job_install(path, with_reshade):
-    g = ST.by_path.get(path)
+    g = find_game(path)
     if not g:
         ST.set_progress("error", "找不到该游戏", 0, 0, False)
         return
@@ -680,7 +682,7 @@ def job_install(path, with_reshade):
 
 
 def job_uninstall(path):
-    g = ST.by_path.get(path)
+    g = find_game(path)
     if not g:
         ST.set_progress("error", "找不到该游戏", 0, 0, False)
         return
@@ -698,7 +700,7 @@ def job_uninstall(path):
 
 
 def job_reshade(path, action):
-    g = ST.by_path.get(path)
+    g = find_game(path)
     if not g:
         ST.set_progress("error", "找不到该游戏", 0, 0, False)
         return
@@ -729,7 +731,7 @@ def job_reshade(path, action):
 
 
 def job_dlssg(path):
-    g = ST.by_path.get(path)
+    g = find_game(path)
     if not g:
         ST.set_progress("error", "找不到该游戏", 0, 0, False)
         return
@@ -746,8 +748,25 @@ def job_dlssg(path):
         ST.set_progress("error", f"DLSS-G 更新失败：{e}", 0, 0, False)
 
 
+def job_streamline(path):
+    g = find_game(path)
+    if not g:
+        ST.set_progress("error", "找不到该游戏", 0, 0, False)
+        return
+    try:
+        ST.set_progress("streamline", "正在挑选最快的下载源…", 0, 0, True)
+        files = core.download_streamline(ST.push_progress)
+        ST.set_progress("streamline", "正在写入游戏目录…", 0, 0, True)
+        ok, msg = core.install_streamline(g, files)
+        if ok:
+            g.streamline_local = core.has_streamline_local(g.exe_dir)
+        ST.set_progress("done" if ok else "error", msg, 0, 0, False)
+    except Exception as e:
+        ST.set_progress("error", f"Streamline 下载失败：{e}", 0, 0, False)
+
+
 def job_local_install(path, src):
-    g = ST.by_path.get(path)
+    g = find_game(path)
     if not g:
         ST.set_progress("error", "找不到该游戏", 0, 0, False)
         return
@@ -869,6 +888,19 @@ def _ifile_dialog(title="选择", folders=True):
         return path
     except Exception:
         return ""
+
+
+def find_game(path, wait=3.0):
+    """按路径找游戏。扫描进行中 by_path 会被清空，这里重试几秒再放弃"""
+    end = time.time() + wait
+    while True:
+        g = find_game(path)
+        if not g and path:
+            key = os.path.normcase(path)
+            g = next((x for x in ST.games if os.path.normcase(x.path) == key), None)
+        if g or time.time() >= end or not ST.scanning:
+            return g
+        time.sleep(0.25)
 
 
 def add_manual_game(path):
@@ -1174,7 +1206,9 @@ def build_report(game):
     add(f"  DLSS-G      {vstr(dg['ver']) if dg else '未找到'}")
     sl = (game.dlls.get("sl.interposer.dll") or {}).get("ver")
     add(f"  Streamline  {vstr(sl) if sl else '-'}")
-    add(f"  自带 Streamline  {'有（' + core.STREAMLINE_DIR + '）' if core.has_streamline_local(exe_dir) else '无'}")
+    sl_have, sl_missing = core.streamline_state(exe_dir)
+    add(f"  自带 Streamline  {sl_have}/{len(core.STREAMLINE_FILES)}" +
+        ("（" + core.STREAMLINE_DIR + "）" if sl_have else "（缺，可用右键菜单补齐）"))
     xf = (game.dlls.get("libxess_fg.dll") or {}).get("ver")
     add(f"  XeSS-FG     {vstr(xf) if xf else '未找到'}")
     add(f"  Intel 运行时  {'已就位' if core.intel_ready(exe_dir) else '缺 libxess_fg / libxell'}")
@@ -1694,6 +1728,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True})
             elif u.path == "/api/dlssg":
                 spawn(job_dlssg, path)
+                self._json({"ok": True})
+            elif u.path == "/api/streamline":
+                spawn(job_streamline, path)
                 self._json({"ok": True})
             elif u.path == "/api/addgame":
                 target = body.get("path") or pick_folder()

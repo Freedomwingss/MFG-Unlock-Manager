@@ -575,6 +575,7 @@ function renderDetail() {
           ? "运行时 v" + (g.nrVer || "?") + " · " + (g.nrOn ? "面板已开启（" + g.nrHook + "）" : "面板未开启")
           : "未就绪 · 自备 nvngx_dlssnr.dll 放到 exe 目录"
       }</td></tr>
+      ${(!g.sl && g.slHave < g.slNeed && g.verdict !== "no" && g.verdict !== "native") ? `<tr><td data-tip="插件自带的 Streamline 2.14.16 运行库，缺了「添加帧生成」跑不起来">Streamline 文件</td><td class="${g.slHave >= g.slNeed ? "v-ok" : "v-warn"}">${g.slHave}/${g.slNeed}${g.slHave >= g.slNeed ? " · " + (g.slLocal ? "MFGUnlock-Streamline" : "游戏自带") : ` · <a class="extra-link" href="javascript:;" onclick="actStreamline(); return false;">补齐</a>`}</td></tr>` : ""}
       <tr><td data-tip="硬件加速 GPU 计划。DLSS 帧生成必须开启，否则游戏接请求但不产帧">HAGS</td><td class="${g.hags ? "v-ok" : "v-bad"}">${g.hags ? "已开启" : "未开启 · 设置 → 系统 → 显示 → 显示卡 → 更改默认图形设置"}</td></tr>
       ${g.preAda ? `<tr><td data-tip="20/30 系要求插件在游戏启动 Streamline 之前加载">20/30 系</td><td class="v-warn">实验性支持 · 首次需启动游戏两次</td></tr>` : ""}
       <tr><td>主程序</td><td class="${g.arch === "x64" ? "v-ok" : "v-bad"}">${g.arch || "未知"}</td></tr>
@@ -690,6 +691,14 @@ async function actReport() {
                : (r.error || "生成失败"), r.ok ? "ok" : "err");
   } catch (e) { toast(e.message, "err"); }
 }
+async function actStreamline() {
+  if (!sel || busy) return;
+  try {
+    const r = await api("/api/streamline", { method: "POST", body: { path: sel.path } });
+    if (!r.ok) toast(r.error || "无法开始下载", "err");
+  } catch (e) { toast(e.message, "err"); }
+}
+
 async function actLocal() {
   if (!sel || busy) return;
   try {
@@ -734,6 +743,7 @@ document.querySelectorAll(".tab").forEach(t => t.onclick = () => {
 const CTX_ITEMS = [
   ["打开目录", actOpen],
   ["本地文件…", actLocal],
+  ["下载 Streamline 文件", actStreamline],
   ["生成报告", actReport],
   ["备份目录", actBackup],
   ["-", null],
