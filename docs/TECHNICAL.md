@@ -1,4 +1,4 @@
-# MFG Unlock Manager · v1.0.12
+# MFG Unlock Manager · v1.0.13
 
 给 Steam 游戏一键安装 / 卸载 **MFGAdaUnlock-RenoDx**（RTX 40 系解锁 DLSS 3×–6× 多帧生成）的本地工具，Web 界面。
 
@@ -100,7 +100,7 @@
 
 **OptiScaler**：`OptiScaler` 文件夹或名字带 optiscaler 的 DLL 存在 → 判定为「在用」，说明它与本插件互斥；只有 `OptiScaler.ini` / `OptiScaler.log` → 判定为「残留配置」，照常给判定结果，只在详情页提一句。
 
-**列表标签**：原生支持（判定可用）/ 手动添加（`config.json` 的 `manual` 里登记的目录）/ 已安装。手动添加与扫描结果按 `normcase(path)` 去重，同一目录不会出现两次。
+**列表标签**：原生支持（`full`，自带 DLSS-G）/ 需额外设置（`needdll`、`force`、`xemfg`）/ 手动添加（`config.json` 的 `manual` 里登记的目录，判定不限，不再重复出现在前两个标签）/ 已安装。手动添加与扫描结果按 `normcase(path)` 去重，同一目录不会出现两次。
 
 **D3D11 提醒**：插件只支持 D3D12 / Vulkan。管理器解析 exe 的导入表，若只有 `d3d11.dll` 而没有 `d3d12.dll` / `vulkan-1.dll`，会在判定理由后附一句提醒。不做硬判定——UE5、RE Engine 这类引擎常把 `d3d12.dll` 延迟加载，静态导入里只看得见 d3d11。
 

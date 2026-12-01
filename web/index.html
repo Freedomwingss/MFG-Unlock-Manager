@@ -269,9 +269,9 @@
       <button class="btn sm" id="btnEnv" data-tip="检查系统、显卡驱动、窗口环境、网络、Steam 库<br>缺组件会给出下载入口">体检</button>
     </div>
     <div class="ph">统计</div>
-    <div class="stats" data-tip="总数 / 可解锁 / 已安装">
+    <div class="stats" data-tip="总数 / 可用（含需额外设置的）/ 已安装">
       <div class="stat"><span>游戏总数</span><b id="sTotal">0</b></div>
-      <div class="stat"><span>可解锁</span><b id="sOk" style="color:var(--ok)">0</b></div>
+      <div class="stat"><span>可用</span><b id="sOk" style="color:var(--ok)">0</b></div>
       <div class="stat"><span>已安装</span><b id="sInst" style="color:var(--acc)">0</b></div>
     </div>
     <div class="grow"></div>
@@ -280,7 +280,8 @@
 
   <section class="panel">
     <div class="tabs">
-      <button class="tab on" data-f="ok" data-tip="判定可用的游戏：原生帧生成 / 需替换 DLSS-G / 需强制帧生成 / 仅 XeMFG 后端">原生支持</button>
+      <button class="tab on" data-f="ok" data-tip="游戏自带 DLSS 帧生成，装完直接出现 3×–6× 倍率">原生支持</button>
+      <button class="tab" data-f="work" data-tip="需要额外一步：替换 DLSS-G / 强制帧生成 / 只走 XeMFG 后端">需额外设置</button>
       <button class="tab" data-f="manual" data-tip="手动指定目录加入的游戏，判定结果不限">手动添加</button>
       <button class="tab" data-f="inst" data-tip="已经装了插件的游戏">已安装</button>
     </div>
@@ -463,7 +464,9 @@ async function pollGames() {
 function visible() {
   const q = ($("#q").value || "").trim().toLowerCase();
   return games.filter(g => {
-    if (filter === "ok" && !["full", "needdll", "xemfg", "force"].includes(g.verdict)) return false;
+    // 「原生支持」只收自带帧生成的；需要动一步的（换 DLL / 强制 / 只走 XeMFG）单列
+    if (filter === "ok" && (g.manual || g.verdict !== "full")) return false;
+    if (filter === "work" && (g.manual || !["needdll", "xemfg", "force"].includes(g.verdict))) return false;
     if (filter === "manual" && !g.manual) return false;
     if (filter === "inst" && !g.installed) return false;
     if (q && !(g.name.toLowerCase().includes(q) || g.dir.toLowerCase().includes(q))) return false;
