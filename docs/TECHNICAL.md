@@ -1,4 +1,4 @@
-# MFG Unlock Manager · v1.1.1
+# MFG Unlock Manager · v1.1.2
 
 给 Steam 游戏一键安装 / 卸载 **MFGAdaUnlock-RenoDx**（RTX 40 系解锁 DLSS 3×–6× 多帧生成）的本地工具，Web 界面。
 
@@ -115,6 +115,12 @@
 4. 写入 `<exe 目录>\MFGUnlock-Streamline`，同名旧文件先备份。
 
 实测本机：4.8 MB / 33 秒（同样的网络拉完 276 MB 要半小时以上）。
+
+## Intel XeSS 运行时
+
+和 Streamline 同样的思路：从 [intel/xess](https://github.com/intel/xess) 最新 release 的 zip 里只取 `bin/libxess_fg.dll` 与 `bin/libxell.dll`（约 13 MB，整个包 73 MB），按 512 KB 分段、16 线程下载，解压后先校验 PE 版本（`libxess_fg >= 1.3.1.78`、`libxell >= 1.3.2.10`），再写入 exe 目录，同名旧文件改名 `.bak`。
+
+一键安装时会先尝试「从游戏目录里找现成副本」，找不到才走下载。
 
 ## ReShade 精简宿主
 

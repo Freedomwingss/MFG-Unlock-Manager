@@ -494,7 +494,10 @@ def boot_env():
             ST.names = {g.path: mfg_names.zh_name(g.name) for g in games}
             ST.scanned = len(games)
             ST.total = len(games)
-        ST.set_progress("", f"就绪 · {len(games)} 个游戏（上次扫描结果）", 0, 0, False)
+        # 别把已经在跑的任务或它的结果覆盖掉
+        with ST.lock:
+            if not ST.progress.get("busy") and ST.progress.get("kind") in ("", None):
+                ST.set_progress("", f"就绪 · {len(games)} 个游戏（上次扫描结果）", 0, 0, False)
     else:
         do_scan()
 
@@ -548,6 +551,8 @@ def _restore(snap):
         # 这几项是目录状态，快照里可能过期，恢复时按当前磁盘重算（很便宜）
         g.optiscaler = core.detect_optiscaler(g.exe_dir)
         g.dup_addons = core.dup_addons(g.exe_dir)
+        g.xmx_ready = core.intel_ready(g.exe_dir)
+        g.streamline_local = core.has_streamline_local(g.exe_dir)
         g.reshade = bool(d.get("reshade"))
         g.dlls = {k: {"path": v.get("path", ""),
                       "ver": tuple(v["ver"]) if v.get("ver") else None}
@@ -699,6 +704,13 @@ def job_install(path, with_reshade):
                 and not core.intel_ready(g.exe_dir):
             ST.set_progress("intel", "正在补齐 Intel 运行时…", 0, 0, True)
             ok_i, msg_i = core.place_intel_files(g)
+            if not ok_i:
+                # 游戏目录里没有现成的，直接从 Intel 官方包下这两个文件
+                try:
+                    files = core.download_intel_runtime(ST.push_progress)
+                    ok_i, msg_i = core.install_intel_runtime(g, files)
+                except Exception as e:
+                    ok_i, msg_i = False, f"下载失败：{e}"
             notes.append("Intel 运行时：" + msg_i)
             g.xmx_ready = core.intel_ready(g.exe_dir)
 
@@ -781,13 +793,28 @@ def job_dlssg(path):
         ST.set_progress("error", f"DLSS-G 更新失败：{e}", 0, 0, False)
 
 
+def job_intel(path):
+    g = find_game(path)
+    if not g:
+        ST.set_progress("error", "找不到该游戏", 0, 0, False)
+        return
+    try:
+        ST.set_progress("intel", "正在下载（自动选源）…", 0, 0, True)
+        files = core.download_intel_runtime(ST.push_progress)
+        ST.set_progress("intel", "正在写入游戏目录…", 0, 0, True)
+        ok, msg = core.install_intel_runtime(g, files)
+        ST.set_progress("done" if ok else "error", msg, 0, 0, False)
+    except Exception as e:
+        ST.set_progress("error", f"Intel 运行时下载失败：{e}", 0, 0, False)
+
+
 def job_streamline(path):
     g = find_game(path)
     if not g:
         ST.set_progress("error", "找不到该游戏", 0, 0, False)
         return
     try:
-        ST.set_progress("streamline", "正在挑选最快的下载源…", 0, 0, True)
+        ST.set_progress("streamline", "正在下载（自动选源）…", 0, 0, True)
         files = core.download_streamline(ST.push_progress)
         ST.set_progress("streamline", "正在写入游戏目录…", 0, 0, True)
         ok, msg = core.install_streamline(g, files)
@@ -923,11 +950,11 @@ def _ifile_dialog(title="选择", folders=True):
         return ""
 
 
-def find_game(path, wait=3.0):
+def find_game(path, wait=10.0):
     """按路径找游戏。扫描进行中 by_path 会被清空，这里重试几秒再放弃"""
     end = time.time() + wait
     while True:
-        g = find_game(path)
+        g = ST.by_path.get(path)
         if not g and path:
             key = os.path.normcase(path)
             g = next((x for x in ST.games if os.path.normcase(x.path) == key), None)
@@ -1764,6 +1791,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True})
             elif u.path == "/api/streamline":
                 spawn(job_streamline, path)
+                self._json({"ok": True})
+            elif u.path == "/api/intel":
+                spawn(job_intel, path)
                 self._json({"ok": True})
             elif u.path == "/api/addgame":
                 target = body.get("path") or pick_folder()

@@ -1628,8 +1628,8 @@ def streamline_candidates():
     return [STREAMLINE_URL] + [m + STREAMLINE_URL for m in MIRRORS]
 
 
-def pick_fastest(urls, sample=49152, timeout=6):
-    """并发试读一小段，挑最快的源（几百 KB 的样本，别把时间花在测速上）"""
+def rank_probe(urls, sample=49152, timeout=6):
+    """并发试读一小段，返回 [(url, 速度)] 由快到慢（速度为 0 的排最后）"""
     import threading as _t
 
     scores = [0.0] * len(urls)
@@ -1649,13 +1649,18 @@ def pick_fastest(urls, sample=49152, timeout=6):
         t.start()
     for t in ths:
         t.join(timeout + 3)
-    best = max(range(len(urls)), key=lambda i: scores[i])
-    return urls[best], scores[best]
+    order = sorted(range(len(urls)), key=lambda i: -scores[i])
+    return [(urls[i], scores[i]) for i in order]
 
 
-def _zip_rows(url):
-    """返回 (中央目录条目, 文件总大小)。只读尾部 128 KB，不下整个包"""
-    size = _remote_size(url)
+def pick_fastest(urls, sample=49152, timeout=6):
+    ranked = rank_probe(urls, sample, timeout)
+    return ranked[0] if ranked else ("", 0)
+
+
+def _zip_rows(url, size=0):
+    """返回中央目录条目。只读尾部 128 KB，不下整个包；size 可由 release API 给出"""
+    size = size or _remote_size(url)
     if not size:
         raise RuntimeError("取不到文件大小")
     tail_data = _range_get(url, max(0, size - 131072), size - 1)
@@ -1707,22 +1712,15 @@ def _member_targets(rows):
     return picked
 
 
-def download_streamline(progress=None):
-    """下载并解出 Streamline 2.14.16 的六个文件，返回 {文件名: 字节}
+def _fetch_zip_selected(url, picked, progress=None, workers=8, chunk=512 * 1024,
+                        alternates=()):
+    """按中央目录条目，分段并发取指定成员并解压校验。picked: {文件名: row}
 
-    只取需要的 5 MB，不是整个 276 MB 的 SDK 包；并发分段，走最快的镜像。
+    alternates：备用源。某一段在某个源上失败，换下一个源重试，不必整包重来。
     """
+    urls = [url] + [u for u in alternates if u and u != url]
     import threading as _t
     from concurrent.futures import ThreadPoolExecutor
-
-    url, speed = pick_fastest(streamline_candidates())
-    if not speed:
-        raise RuntimeError("所有下载源都不可达")
-    rows = _zip_rows(url)
-    picked = {r["name"].split("/")[-1]: r for r in _member_targets(rows)}
-    missing = [n for n in STREAMLINE_FILES if n not in picked]
-    if missing:
-        raise RuntimeError("压缩包里缺文件：" + "、".join(missing))
 
     targets = list(picked.values())
     total = sum(r["csize"] for r in targets)
@@ -1733,9 +1731,17 @@ def download_streamline(progress=None):
     errs = []
 
     def fetch(row, start, end):
-        data = _range_get(url, start, end, retries=3, timeout=40)
-        if len(data) != end - start + 1:
-            raise RuntimeError("分段长度不符")
+        data, last = None, None
+        for u in urls:
+            try:
+                data = _range_get(u, start, end, retries=2, timeout=40)
+                if len(data) != end - start + 1:
+                    raise RuntimeError("分段长度不符")
+                break
+            except Exception as e:
+                data, last = None, e
+        if data is None:
+            raise RuntimeError(f"分段 {start}-{end} 全部源都失败：{last}")
         with lock_parts:
             parts[row["name"]].append((start, data))
         with lock:
@@ -1747,14 +1753,14 @@ def download_streamline(progress=None):
     tasks = []
     for r in targets:
         off = _local_data_offset(url, r)
-        step = max(256 * 1024, r["csize"] // max(1, (r["csize"] // 1048576) + 1))
+        step = max(256 * 1024, chunk)
         s = 0
         while s < r["csize"]:
             e = min(r["csize"] - 1, s + step - 1)
             tasks.append((r, off + s, off + e))
             s = e + 1
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         futs = [pool.submit(fetch, r, a, b) for r, a, b in tasks]
         for f in futs:
             try:
@@ -1781,6 +1787,30 @@ def download_streamline(progress=None):
     if progress:
         progress(total, total)
     return out
+
+
+def download_streamline(progress=None):
+    """下载并解出 Streamline 2.14.16 的六个文件，返回 {文件名: 字节}
+
+    只取需要的 5 MB，不是整个 276 MB 的 SDK 包；并发分段，走最快的镜像。
+    """
+    last = None
+    for url, speed in rank_probe(streamline_candidates()):
+        if not speed:
+            continue
+        try:
+            rows = _zip_rows(url)
+            picked = {r["name"].split("/")[-1]: r for r in _member_targets(rows)}
+            missing = [n for n in STREAMLINE_FILES if n not in picked]
+            if missing:
+                raise RuntimeError("压缩包里缺文件：" + "、".join(missing))
+            return _fetch_zip_selected(
+                url, picked, progress,
+                alternates=[u for u, sp in rank_probe(streamline_candidates()) if sp])
+        except Exception as e:
+            last = e
+            continue
+    raise RuntimeError(f"Streamline 下载失败：{last or '所有下载源都不可达'}")
 
 
 def streamline_state(exe_dir):
@@ -1815,6 +1845,89 @@ def install_streamline(game, files):
         return False, "写入后仍缺：" + "、".join(missing)
     return True, f"已写入 {len(files)} 个文件到 {STREAMLINE_DIR}" + (
         "\n旧文件已备份到：\n" + backup if backup else "")
+
+
+# --------------------------------------------------------------------------
+# Intel XeSS 运行时（面板那个助手也是从 GitHub 拉 73 MB 的 SDK）
+# --------------------------------------------------------------------------
+
+INTEL_REPO = "intel/xess"
+INTEL_NEED = ("libxess_fg.dll", "libxell.dll")
+
+
+def intel_asset(timeout=20):
+    """Intel 官方 xess 仓库最新 release 里的 zip"""
+    u = f"https://api.github.com/repos/{INTEL_REPO}/releases/latest"
+    req = _request(u, {"Accept": "application/vnd.github+json"})
+    d = json.load(urllib.request.urlopen(req, timeout=timeout))
+    for a in d.get("assets", []):
+        if a.get("name", "").lower().endswith(".zip"):
+            return a["browser_download_url"], a.get("size", 0), d.get("tag_name", "")
+    raise RuntimeError("Intel 仓库里没找到 zip 包")
+
+
+def download_intel_runtime(progress=None):
+    """只取 bin/libxess_fg.dll 与 bin/libxell.dll（约 13 MB，不是 73 MB）"""
+    url0, size, tag = intel_asset()
+    cands = [url0] + [m + url0 for m in MIRRORS]
+    files = None
+    last = None
+    for url, speed in rank_probe(cands):
+        if not speed:
+            continue
+        try:
+            rows = _zip_rows(url, size)
+            picked = {}
+            for r in rows:
+                parts = r["name"].split("/")
+                if len(parts) == 2 and parts[0] == "bin" and parts[1] in INTEL_NEED:
+                    picked[parts[1]] = r
+            missing = [n for n in INTEL_NEED if n not in picked]
+            if missing:
+                raise RuntimeError(f"{tag} 里没有：" + "、".join(missing))
+            files = _fetch_zip_selected(
+                url, picked, progress, workers=16,
+                alternates=[u for u, sp in rank_probe(cands) if sp])
+            break
+        except Exception as e:
+            last = e
+            continue
+    if not files:
+        raise RuntimeError(f"Intel 运行库下载失败：{last or '所有下载源都不可达'}")
+
+    tmpdir = tempfile.mkdtemp(prefix="mfgintel_")
+    try:
+        for name, data in files.items():
+            p = os.path.join(tmpdir, name)
+            with open(p, "wb") as f:
+                f.write(data)
+            need = INTEL_XESS_VER if name == "libxess_fg.dll" else INTEL_XELL_VER
+            v = file_version(p)
+            if not v or v < need:
+                raise RuntimeError(f"{tag} 的 {name} 版本 {version_str(v)} 低于要求的 "
+                                   f"{version_str(need)}")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    return files
+
+
+def install_intel_runtime(game, files):
+    """写到 exe 目录，同名旧文件改名 .bak（与 place_intel_files 的约定一致）"""
+    if not game.exe_dir or not os.path.isdir(game.exe_dir):
+        return False, "找不到 exe 目录"
+    for name, data in files.items():
+        dp = os.path.join(game.exe_dir, name)
+        try:
+            if os.path.isfile(dp):
+                os.replace(dp, dp + ".bak")
+            with open(dp, "wb") as f:
+                f.write(data)
+        except OSError as e:
+            return False, f"写入 {name} 失败：{e}"
+    game.xmx_ready = intel_ready(game.exe_dir)
+    return (game.xmx_ready,
+            "已放入 libxess_fg.dll 与 libxell.dll（旧文件改名 .bak）"
+            if game.xmx_ready else "写入完成但版本校验未通过")
 
 
 # --------------------------------------------------------------------------

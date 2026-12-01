@@ -691,6 +691,14 @@ async function actReport() {
                : (r.error || "生成失败"), r.ok ? "ok" : "err");
   } catch (e) { toast(e.message, "err"); }
 }
+async function actIntel() {
+  if (!sel || busy) return;
+  try {
+    const r = await api("/api/intel", { method: "POST", body: { path: sel.path } });
+    if (!r.ok) toast(r.error || "无法开始下载", "err");
+  } catch (e) { toast(e.message, "err"); }
+}
+
 async function actStreamline() {
   if (!sel || busy) return;
   try {
@@ -744,6 +752,7 @@ const CTX_ITEMS = [
   ["打开目录", actOpen],
   ["本地文件…", actLocal],
   ["下载 Streamline 文件", actStreamline],
+  ["下载 Intel 运行库", actIntel],
   ["生成报告", actReport],
   ["备份目录", actBackup],
   ["-", null],

@@ -59,7 +59,7 @@
 - **DLSS 5 神经渲染**：1.12 起插件能跑 NR，工具会检查你自备的 `nvngx_dlssnr.dll` 是否就位、面板里开没开、有没有别的 DLSS 5 插件抢位（Ctrl+F8 / Ctrl+F7 游戏内开关与对比）
 - **诊断升级**：报告会检查 HAGS、20/30 系早加载、重复插件，并读取插件自己的卡死/崩溃/Streamline 日志
 - **右键菜单**：游戏上右键可打开目录、本地安装、下载 Streamline 文件、生成报告、备份，或把游戏从列表移除
-- **Streamline 一键补齐**：面板里那个会弹 CMD 的助手换成内置下载——走镜像、只取需要的 5 MB，不拉 276 MB 的完整 SDK
+- **Streamline / Intel 运行库一键补齐**：面板里那两个会弹 CMD 的助手换成内置下载——走镜像、只取需要的文件（Streamline 约 5 MB、Intel 两个 DLL 约 13 MB），不拉 276 MB / 73 MB 的完整 SDK
 - **完全便携**：数据都在 exe 旁边的 `data\` 目录，不写注册表、不污染 AppData，换机器拷走就行
 
 ## 环境要求
@@ -107,4 +107,4 @@ MIT。随便用、改、分发，保留版权声明即可。
 
 ---
 
-<sub>v1.1.1 · 技术细节见 [docs/TECHNICAL.md](docs/TECHNICAL.md)</sub>
+<sub>v1.1.2 · 技术细节见 [docs/TECHNICAL.md](docs/TECHNICAL.md)</sub>
