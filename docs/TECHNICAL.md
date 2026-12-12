@@ -1,4 +1,4 @@
-# MFG Unlock Manager · v1.1.4
+# MFG Unlock Manager · v1.2.0
 
 给 Steam 游戏一键安装 / 卸载 **MFGAdaUnlock-RenoDx**（RTX 40 系解锁 DLSS 3×–6× 多帧生成）的本地工具，Web 界面。
 
@@ -36,6 +36,18 @@
 | 网络 | 能访问 GitHub / NVIDIA | 拿不到插件与 ReShade，需手动放置 |
 
 左下角「体检」按钮会逐项检查这些，缺的项后面有下载按钮。
+
+## 同步到 1.12.2 的部分
+
+| 上游变化 | 管理器怎么处理 |
+|---|---|
+| release 现在有两个资产 | 解析时同时取 `*.addon64` 与 `*standalone*.dll`，各自记 size / sha256 |
+| 单文件独立版（ReShade 核心 + 插件） | 右键「装成独立版（免 ReShade）」：按 `dxgi → winmm → dinput8 → version` 找空闲代理名，绝不覆盖已有 DLL，写进安装清单；卸载时按清单移除 |
+| 悬浮面板（Ctrl+Home） | `[Panel] Window / WindowKey / WindowModifier` 纳入报告设置表 |
+| DLSS-G 与 XeMFG DLSS-G 免重启切换 | `[DLSSG] LiveSwitch`、`StreamlineFolder`、`DlssFrameGenerationPreset` 纳入报告 |
+| 面板会点名其它帧生成 mod | 扫描同目录 OptiScaler / dlssg-to-fsr3 / DLSS Enabler / Uniscaler，详情页与报告标黄 |
+| 独立版日志 `MFGUnlock-Core.log` | 加入插件文件清单（卸载清扫 + 报告读取） |
+| `MFGUnlock-Streamline` 可放在插件旁或上两级 | 安装仍写 exe 目录；上游会自己找 |
 
 ## 安装清单与卸载
 

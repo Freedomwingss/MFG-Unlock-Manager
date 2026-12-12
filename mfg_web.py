@@ -273,6 +273,8 @@ class State:
             "nrHook": core.NR_HOOKPOINT.get(str((g.ini or {}).get("DLSS5.HookPoint", "0")).strip(), "自动"),
             "otherDlss5": list(g.other_dlss5 or []),
             "optiscaler": g.optiscaler or "",
+            "standalone": g.standalone or "",
+            "otherMods": list(g.other_mods or []),
             "manual": os.path.normcase(g.path) in {
                 os.path.normcase(x) for x in (self.cfg.get("manual") or [])},
             "extraUrl": g.extra_url,
@@ -819,6 +821,26 @@ def job_dlssg(path):
         ST.set_progress("error", f"DLSS-G 更新失败：{e}", 0, 0, False)
 
 
+def job_standalone(path):
+    g = find_game(path)
+    if not g:
+        ST.set_progress("error", "找不到该游戏", 0, 0, False)
+        return
+    try:
+        rel = ST.plugin or core.fetch_latest_release()
+        if not rel.standalone_url:
+            raise RuntimeError("这个版本没有独立版文件")
+        ST.set_progress("standalone", "正在下载独立版…", 0, 0, True)
+        src = core.download_release(rel, ST.push_progress, kind="standalone")
+        ST.set_progress("standalone", "正在写入游戏目录…", 0, 0, True)
+        ok, msg = core.install_standalone(g, src)
+        if ok:
+            g.installed_version = vtuple(rel.tag) or (0, 0, 0, 0)
+        ST.set_progress("done" if ok else "error", msg, 0, 0, False)
+    except Exception as e:
+        ST.set_progress("error", f"独立版安装失败：{e}", 0, 0, False)
+
+
 def job_intel(path):
     g = find_game(path)
     if not g:
@@ -1265,6 +1287,14 @@ def build_report(game):
         add("")
 
     add("[部署状态]")
+    if game.standalone:
+        add(f"  安装形态    独立版 {game.standalone}（内嵌 ReShade 核心，日志 MFGUnlock-Core.log）")
+    elif game.installed:
+        add("  安装形态    ReShade 插件（renodx-mfgunlock.addon64）")
+    else:
+        add("  安装形态    未安装")
+    if game.other_mods:
+        add("  ⚠ 其它帧生成 " + "、".join(game.other_mods) + "（面板会点名并让位）")
     if proxy:
         add(f"  ReShade     {os.path.basename(proxy)}  v{vstr(rs_ver) or '?'}")
     else:
@@ -1370,6 +1400,11 @@ def build_report(game):
             add("    " + line)
     else:
         add("  sl.log      未生成（面板 Support → Streamline log 打开后才有）")
+    core_log = os.path.join(exe_dir, "MFGUnlock-Core.log")
+    if os.path.isfile(core_log):
+        add("  MFGUnlock-Core.log（独立版）：")
+        for line in _tail(core_log, 8).splitlines():
+            add("    " + line)
     kws = [os.path.splitext(os.path.basename(game.exe))[0]] if game.exe else []
     kws = [k for k in kws if len(k) >= 4]
     events = _recent_events(kws, hours=72)
@@ -1817,6 +1852,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True})
             elif u.path == "/api/streamline":
                 spawn(job_streamline, path)
+                self._json({"ok": True})
+            elif u.path == "/api/standalone":
+                spawn(job_standalone, path)
                 self._json({"ok": True})
             elif u.path == "/api/intel":
                 spawn(job_intel, path)

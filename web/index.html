@@ -579,9 +579,14 @@ function renderDetail() {
       <tr><td data-tip="硬件加速 GPU 计划。DLSS 帧生成必须开启，否则游戏接请求但不产帧">HAGS</td><td class="${g.hags ? "v-ok" : "v-bad"}">${g.hags ? "已开启" : "未开启 · 设置 → 系统 → 显示 → 显示卡 → 更改默认图形设置"}</td></tr>
       ${g.preAda ? `<tr><td data-tip="20/30 系要求插件在游戏启动 Streamline 之前加载">20/30 系</td><td class="v-warn">实验性支持 · 首次需启动游戏两次</td></tr>` : ""}
       <tr><td>主程序</td><td class="${g.arch === "x64" ? "v-ok" : "v-bad"}">${g.arch || "未知"}</td></tr>
-      <tr><td>ReShade 宿主</td><td>${rsLine}</td></tr>
+      <tr><td data-tip="1.12.2 起有两种装法：ReShade 插件，或单文件独立版（内嵌 ReShade 核心）">安装形态</td><td>${
+        g.standalone ? `独立版 · ${escapeHtml(g.standalone)}（免 ReShade）`
+        : (g.installed ? "ReShade 插件" : "未安装")
+      }</td></tr>
+      <tr><td>ReShade 宿主</td><td>${g.standalone ? '<span class="v-mut">独立版自带，不需要</span>' : rsLine}</td></tr>
       ${g.verified ? `<tr><td>作者实测</td><td class="v-mut">在 README 已测列表中</td></tr>` : ""}
     </table>
+    ${(g.otherMods && g.otherMods.length) ? `<div class="reason" style="margin-top:.5rem"><span class="v-warn">⚠ 同目录还有别的帧生成 mod：</span>${escapeHtml(g.otherMods.join("、"))}<br>插件面板会点名并让位，不要同时开两套帧生成。</div>` : ""}
     ${g.optiscaler === "active" ? `<div class="reason" style="margin-top:.5rem"><span class="v-warn">⚠ 检测到 OptiScaler：</span>它接管了 DLSS / 帧生成，游戏目录里已没有原生的 nvngx_dlssg.dll / Streamline，本插件没有可挂的管线。两者不要同时用。</div>` : ""}
     ${g.optiscaler === "leftover" ? `<div class="reason" style="margin-top:.5rem"><span class="v-mut">· 目录里只剩 OptiScaler 的配置备份（没有它的 DLL），不影响使用。</span></div>` : ""}
     ${(g.otherDlss5 && g.otherDlss5.length) ? `<div class="reason" style="margin-top:.5rem"><span class="v-warn">⚠ 其它 DLSS 5 插件：</span>${escapeHtml(g.otherDlss5.join("、"))}<br>本插件的 NR 默认让位给它，不会同时跑。</div>` : ""}
@@ -691,6 +696,14 @@ async function actReport() {
                : (r.error || "生成失败"), r.ok ? "ok" : "err");
   } catch (e) { toast(e.message, "err"); }
 }
+async function actStandalone() {
+  if (!sel || busy) return;
+  try {
+    const r = await api("/api/standalone", { method: "POST", body: { path: sel.path } });
+    if (!r.ok) toast(r.error || "无法开始安装", "err");
+  } catch (e) { toast(e.message, "err"); }
+}
+
 async function actIntel() {
   if (!sel || busy) return;
   try {
@@ -753,6 +766,7 @@ const CTX_ITEMS = [
   ["本地文件…", actLocal],
   ["下载 Streamline 文件", actStreamline],
   ["下载 Intel 运行库", actIntel],
+  ["装成独立版（免 ReShade）", actStandalone],
   ["生成报告", actReport],
   ["备份目录", actBackup],
   ["-", null],

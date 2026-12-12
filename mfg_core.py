@@ -79,6 +79,7 @@ MOD_FILES = (
     "MFGAdaUnlock-hang.txt",          # 卡死记录（1.11）
     "MFGAdaUnlock-crash.txt",         # 崩溃记录（1.10，CrashDump=1）
     "sl.log",                          # Streamline 自己的日志（1.10，StreamlineLog=1）
+    "MFGUnlock-Core.log",              # 独立版自己的日志（1.12.2）
 )
 
 # 1.10.1 起面板可把 Streamline 运行时装到游戏目录的这个子文件夹
@@ -95,6 +96,10 @@ MOD_DIRS = (STREAMLINE_DIR,)
 HANG_FILE = "MFGAdaUnlock-hang.txt"
 CRASH_FILE = "MFGAdaUnlock-crash.txt"
 INI_FILE = "MFGAdaUnlock.ini"
+
+# 1.12.2 的单文件独立版：不需要 ReShade，改名成代理 DLL 放到 exe 旁边
+STANDALONE_NAME = "mfgunlock-standalone.dll"
+PROXY_NAMES = ("dxgi.dll", "winmm.dll", "dinput8.dll", "version.dll")
 
 # 一键安装放进去的 Intel 运行时
 INTEL_FILES = ("libxess_fg.dll", "libxell.dll")
@@ -418,6 +423,8 @@ class Game:
     streamline_local: bool = False                  # 面板装的 MFGUnlock-Streamline
     maybe_d3d11: bool = False                       # 静态导入只有 d3d11（可能是延迟加载 d3d12）
     optiscaler: str = ""                            # "active" 装了 / "leftover" 只剩配置
+    standalone: str = ""                            # 独立版用的代理名（空 = 没装独立版）
+    other_mods: list = field(default_factory=list)  # 同目录其它帧生成 mod
     nr_path: str = ""                               # DLSS 5 神经渲染运行时位置
     other_dlss5: list = field(default_factory=list) # 同目录其它 DLSS 5 插件
 
@@ -442,6 +449,11 @@ class Release:
     size: int
     digest: str
     published: str
+    # 1.12.2 起还有一个单文件独立版（ReShade 核心 + 插件，改名成代理 DLL 用）
+    standalone_url: str = ""
+    standalone_size: int = 0
+    standalone_digest: str = ""
+    standalone_name: str = ""
 
 
 # --------------------------------------------------------------------------
@@ -833,6 +845,9 @@ INI_SECTION_KEYS = {
     "overlay": ("PerfOverlay", "PerfOverlayLevel", "PerfOverlayKey",
                 "PerfOverlayModifier"),
     "adapters": ("DlssSr", "FidelityFX"),        # XeMFG 的输入开关
+    "dlssg": ("LiveSwitch", "StreamlineFolder", "DlssFrameGenerationPreset",
+              "HostVulkan", "HostGameReflex"),   # 1.12.2 新增 LiveSwitch 等
+    "panel": ("Window", "WindowKey", "WindowModifier"),   # 悬浮面板（1.12.2）
 }
 
 # NR 在哪儿跑（[DLSS5] HookPoint）
@@ -898,6 +913,47 @@ def other_dlss5_addons(exe_dir):
     except OSError:
         pass
     return sorted(found)
+
+
+def standalone_state(exe_dir):
+    """独立版装成了哪个代理名（不是独立版返回空）"""
+    if not exe_dir or not os.path.isdir(exe_dir):
+        return ""
+    for n in PROXY_NAMES:
+        p = os.path.join(exe_dir, n)
+        if not os.path.isfile(p):
+            continue
+        try:
+            # 独立版内嵌 ReShade 核心，文件属性里能看到 ReShade 公司的痕迹
+            if os.path.getsize(p) > 8 * 1024 * 1024 and file_desc(p).lower().startswith("reshade"):
+                return n
+        except OSError:
+            continue
+    return ""
+
+
+OTHER_FG_MODS = (
+    ("optiscaler", "OptiScaler"),
+    ("dlssg_to_fsr3", "dlssg-to-fsr3"),
+    ("dlss-enabler", "DLSS Enabler"),
+    ("dlssenabler", "DLSS Enabler"),
+    ("uniscaler", "Uniscaler"),
+)
+
+
+def other_fg_mods(exe_dir):
+    """同目录其它帧生成 mod（1.12.2 起面板会点名）"""
+    if not exe_dir or not os.path.isdir(exe_dir):
+        return []
+    try:
+        low = [f.lower() for f in os.listdir(exe_dir)]
+    except OSError:
+        return []
+    out = []
+    for key, label in OTHER_FG_MODS:
+        if any(key in f for f in low) and label not in out:
+            out.append(label)
+    return out
 
 
 def detect_optiscaler(exe_dir):
@@ -1110,6 +1166,8 @@ def judge(gpu, game):
     game.ini = read_ini(game.exe_dir)
     game.streamline_local = has_streamline_local(game.exe_dir)
     game.optiscaler = detect_optiscaler(game.exe_dir)
+    game.standalone = installed_standalone(game)
+    game.other_mods = other_fg_mods(game.exe_dir)
     game.other_dlss5 = other_dlss5_addons(game.exe_dir)
     game.nr_path = find_nr_runtime(game.exe_dir, game.ini)
     gver = game.dlssg_version()
@@ -1306,20 +1364,26 @@ def fetch_latest_release(timeout=25):
     )
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = json.load(r)
-    asset = None
+    addon = standalone = None
     for a in data.get("assets", []):
-        if a.get("name", "").lower().endswith(".addon64"):
-            asset = a
-            break
-    if not asset:
+        name = a.get("name", "").lower()
+        if name.endswith(".addon64"):
+            addon = a
+        elif "standalone" in name and name.endswith(".dll"):
+            standalone = a
+    if not addon:
         raise RuntimeError("release 中未找到 .addon64 资产")
     return Release(
         tag=data.get("tag_name", "?"),
         title=data.get("name") or data.get("tag_name", "?"),
-        url=asset["browser_download_url"],
-        size=asset.get("size", 0),
-        digest=(asset.get("digest") or "").replace("sha256:", ""),
+        url=addon["browser_download_url"],
+        size=addon.get("size", 0),
+        digest=(addon.get("digest") or "").replace("sha256:", ""),
         published=(data.get("published_at") or "")[:10],
+        standalone_url=(standalone or {}).get("browser_download_url", ""),
+        standalone_size=(standalone or {}).get("size", 0),
+        standalone_digest=((standalone or {}).get("digest") or "").replace("sha256:", ""),
+        standalone_name=(standalone or {}).get("name", ""),
     )
 
 
@@ -1580,14 +1644,23 @@ def _fetch_any(url, tmp, expected, progress):
     _fetch(url, tmp, size or expected, progress)
 
 
-def download_release(rel, progress=None):
-    """下载到缓存，返回本地路径。progress(done, total)"""
+def download_release(rel, progress=None, kind="addon"):
+    """下载到缓存，返回本地路径。kind 为 addon（ReShade 插件）或 standalone"""
+    if kind == "standalone":
+        if not rel.standalone_url:
+            raise RuntimeError("这个版本没有独立版文件")
+        src_url, src_size, src_digest = (rel.standalone_url, rel.standalone_size,
+                                         rel.standalone_digest)
+        fname = STANDALONE_NAME
+    else:
+        src_url, src_size, src_digest = rel.url, rel.size, rel.digest
+        fname = ADDON_NAME
     cache_dir = os.path.join(CACHE_DIR, rel.tag)
     os.makedirs(cache_dir, exist_ok=True)
-    dst = os.path.join(cache_dir, ADDON_NAME)
-    if os.path.isfile(dst) and (not rel.size or os.path.getsize(dst) == rel.size):
+    dst = os.path.join(cache_dir, fname)
+    if os.path.isfile(dst) and (not src_size or os.path.getsize(dst) == src_size):
         # 缓存也要对摘要：上次断网/被劫持写坏的包不能再拿去装
-        if not rel.digest or sha256_of(dst) == rel.digest:
+        if not src_digest or sha256_of(dst) == src_digest:
             return dst
         try:
             os.remove(dst)
@@ -1596,23 +1669,23 @@ def download_release(rel, progress=None):
 
     tmp = dst + ".part"
     # 上次失败留下的半成品：大小对不上就清掉，否则 Range 越界 → 416
-    if os.path.isfile(tmp) and rel.size and os.path.getsize(tmp) > rel.size:
+    if os.path.isfile(tmp) and src_size and os.path.getsize(tmp) > src_size:
         try:
             os.remove(tmp)
         except OSError:
             pass
     _drop_parts(tmp)
 
-    ranked = rank_sources(rel.url)
+    ranked = rank_sources(src_url)
     if not ranked:
         raise RuntimeError("所有下载源都不可达，请检查网络或改用「本地安装」")
     last_err = None
     for url, _speed in ranked:
         try:
-            _fetch_any(url, tmp, rel.size, progress)
-            if rel.size and os.path.getsize(tmp) != rel.size:
+            _fetch_any(url, tmp, src_size, progress)
+            if src_size and os.path.getsize(tmp) != src_size:
                 raise RuntimeError(f"大小不符（{os.path.getsize(tmp)}/{rel.size}）")
-            if rel.digest and sha256_of(tmp) != rel.digest:
+            if src_digest and sha256_of(tmp) != src_digest:
                 raise RuntimeError("校验失败（该源文件被改动）")
             os.replace(tmp, dst)
             return dst
@@ -1847,6 +1920,37 @@ def streamline_state(exe_dir):
     d = os.path.join(exe_dir, STREAMLINE_DIR)
     missing = [n for n in STREAMLINE_FILES if not os.path.isfile(os.path.join(d, n))]
     return len(STREAMLINE_FILES) - len(missing), missing
+
+
+def installed_standalone(game):
+    """按安装清单判断这个游戏是不是用独立版装的，返回代理文件名"""
+    try:
+        man = _load_manifest(game)
+    except Exception:
+        return ""
+    for f in man.get("files", []):
+        base = os.path.basename(f.get("p", "")).lower()
+        if base in PROXY_NAMES and os.path.isfile(f.get("p", "")):
+            return base
+    return ""
+
+
+def install_standalone(game, src):
+    """把单文件独立版改名成代理 DLL 放进去（不需要 ReShade）"""
+    if not game.exe_dir or not os.path.isdir(game.exe_dir):
+        return False, "找不到 exe 目录"
+    if not os.path.isfile(src):
+        return False, "安装包不存在"
+    for n in PROXY_NAMES:
+        cur = os.path.join(game.exe_dir, n)
+        if not os.path.isfile(cur):
+            shutil.copy2(src, cur)
+            mark_installed(game, files=[(cur, "")])
+            game.standalone = n
+            return True, (f"已装成独立版：{n}（不需要 ReShade）\n"
+                          "想换回 ReShade 版：先卸载，再点一次「一键安装」")
+    return False, ("dxgi / winmm / dinput8 / version 都已被占用，"
+                   "请先移除占用的代理 DLL，或改用 ReShade 版")
 
 
 def install_streamline(game, files):
