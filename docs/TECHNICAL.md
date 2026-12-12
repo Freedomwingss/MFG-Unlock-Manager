@@ -1,4 +1,4 @@
-# MFG Unlock Manager · v1.1.5
+# MFG Unlock Manager · v1.1.6
 
 给 Steam 游戏一键安装 / 卸载 **MFGAdaUnlock-RenoDx**（RTX 40 系解锁 DLSS 3×–6× 多帧生成）的本地工具，Web 界面。
 
@@ -165,9 +165,14 @@
 
 ## 下载加速
 
-GitHub 直连在国内常只有十几 KB/s。插件下载会并发测速多个源（直连 / gh-proxy / ghfast / ghproxy），再用 6 连接分段下载，最后 sha256 校验。DLSS-G 清单走直连 + 镜像回退。
+GitHub 直连在国内常只有十几 KB/s。1.1.6 起：
 
-实测 10.5 MB 从 17 KB/s（10 分钟）→ 300+ KB/s（30 秒）。
+- 候选源：直连 + 8 个代理（`ghproxy.imciel.com`、`gh-proxy.com`、`ghfast.top`、`ghproxy.net`、`gh.llkk.cc`、`hub.gitmirror.com`、`github.moeyy.xyz`、`ghps.cc`），并发试读 128 KB 排序，结果缓存 3 分钟。
+- `_segmented_fetch`：512 KB 一段、16 线程并发写同一文件的不同偏移；单段失败换源重试（最多 5 次）。
+- **自适应换源**：整体速度低于 200 KB/s 且持续 4 秒，整个任务切到下一个源（已完成的分段作废重来，但不会卡死在慢源上）。
+- 全部分段完成后校验大小与 sha256；分段路径失败退回单连接逐源兜底。
+
+实测同一网络：12.7 MB 从 96 秒（0.12 MB/s）降到 27 秒（0.47 MB/s）。
 
 ## 文件位置
 

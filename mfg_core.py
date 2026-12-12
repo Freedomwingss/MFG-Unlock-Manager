@@ -1389,9 +1389,14 @@ def fetch_latest_release(timeout=25):
 
 # GitHub 在国内直连常常只有十几 KB/s，按实测速度自动挑选源
 MIRRORS = (
+    "https://ghproxy.imciel.com/",     # 实测最快的几个，其余作为备用
     "https://gh-proxy.com/",
     "https://ghfast.top/",
     "https://ghproxy.net/",
+    "https://gh.llkk.cc/",
+    "https://hub.gitmirror.com/",
+    "https://github.moeyy.xyz/",
+    "https://ghps.cc/",
 )
 
 UA = f"MFGUnlocker/{APP_VERSION}"
@@ -1433,14 +1438,20 @@ def _probe_speed(url, timeout=8, sample=524288):
         return 0
 
 
-def rank_sources(url):
-    """并发测速，返回 [(url, bytes_per_sec), ...] 由快到慢"""
+_RANK_CACHE = {}
+
+
+def rank_sources(url, ttl=180):
+    """并发测速，返回 [(url, bytes_per_sec), ...] 由快到慢（结果缓存 3 分钟）"""
+    hit = _RANK_CACHE.get(url)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
     urls = _candidate_urls(url)
     speeds = [0] * len(urls)
     import threading as _t
 
     def work(i, u):
-        speeds[i] = _probe_speed(u)
+        speeds[i] = _probe_speed(u, timeout=6, sample=131072)
 
     threads = []
     for i, u in enumerate(urls):
@@ -1451,6 +1462,7 @@ def rank_sources(url):
         th.join(timeout=10)
     pairs = [(u, s) for u, s in zip(urls, speeds) if s > 0]
     pairs.sort(key=lambda x: -x[1])
+    _RANK_CACHE[url] = (time.time(), pairs)
     return pairs
 
 
@@ -1628,6 +1640,104 @@ def _fetch_chunked(url, tmp, total, progress, nchunks=CHUNKS):
         progress(total, total)
 
 
+def _segmented_fetch(sources, dst, total, progress=None, workers=16,
+                     chunk=512 * 1024, min_speed=200 * 1024):
+    """多源分段并发下载：段级失败换源，整体太慢也会自动换到最快的源
+
+    sources 已按速度排序；每段写进同一个文件的对应偏移，进度按已完成字节累计。
+    """
+    import threading as _t
+
+    if not total:
+        raise RuntimeError("未知文件大小")
+    parts = (total + chunk - 1) // chunk
+    with open(dst, "ab"):
+        pass
+    with open(dst, "r+b") as f:
+        f.truncate(total)
+
+    queue = list(range(parts))
+    done = {}
+    cur = {"i": 0}
+    lock = _t.Lock()
+    stop = {"v": False}
+    errs = []
+
+    def total_done():
+        return sum(done.values())
+
+    def take():
+        with lock:
+            return queue.pop(0) if queue else None
+
+    def worker():
+        try:
+            fh = open(dst, "r+b")
+        except OSError as e:
+            errs.append(e)
+            return
+        try:
+            while True:
+                seg = take()
+                if seg is None:
+                    return
+                start = seg * chunk
+                end = min(total - 1, start + chunk - 1)
+                want = end - start + 1
+                for attempt in range(5):
+                    with lock:
+                        url = sources[cur["i"] % len(sources)]
+                    try:
+                        data = _range_get(url, start, end, retries=1, timeout=25)
+                        if len(data) != want:
+                            raise RuntimeError("分段短读")
+                        fh.seek(start)
+                        fh.write(data)
+                        with lock:
+                            done[seg] = want
+                            d = total_done()
+                        if progress:
+                            progress(min(d, total), total)
+                        break
+                    except Exception as e:
+                        with lock:
+                            cur["i"] += 1      # 这段换下一个源重试
+                        if attempt == 4:
+                            errs.append(e)
+                            break          # 这段放弃，最后统一报缺
+        finally:
+            fh.close()
+
+    def supervisor():
+        last_d, last_t = 0, time.time()
+        while not stop["v"]:
+            time.sleep(4)
+            now = time.time()
+            with lock:
+                d = total_done()
+                nsrc = len(sources)
+            speed = (d - last_d) / max(now - last_t, 0.1)
+            last_d, last_t = d, now
+            if speed < min_speed and nsrc > 1:
+                with lock:
+                    cur["i"] += 1          # 整体太慢，换源
+                errs.append(RuntimeError(f"速度 {speed/1024:.0f} KB/s，换源"))
+
+    ths = [_t.Thread(target=worker, daemon=True) for _ in range(min(workers, parts))]
+    for t in ths:
+        t.start()
+    sup = _t.Thread(target=supervisor, daemon=True)
+    sup.start()
+    for t in ths:
+        t.join()
+    stop["v"] = True
+    if len(done) < parts:
+        missing = parts - len(done)
+        raise RuntimeError(f"还有 {missing} 段没下完")
+    if progress:
+        progress(total, total)
+
+
 def _fetch_any(url, tmp, expected, progress):
     """先问远端要真实大小，再决定分段；两种模式都失败就抛错，交给下一个源"""
     size = _remote_size(url) or expected
@@ -1679,26 +1789,47 @@ def download_release(rel, progress=None, kind="addon"):
     ranked = rank_sources(src_url)
     if not ranked:
         raise RuntimeError("所有下载源都不可达，请检查网络或改用「本地安装」")
+    sources = [u for u, _sp in ranked]
+    total = src_size or _remote_size(sources[0])
+
     last_err = None
-    for url, _speed in ranked:
+    if total:
         try:
-            _fetch_any(url, tmp, src_size, progress)
-            if src_size and os.path.getsize(tmp) != src_size:
-                raise RuntimeError(f"大小不符（{os.path.getsize(tmp)}/{rel.size}）")
-            if src_digest and sha256_of(tmp) != src_digest:
-                raise RuntimeError("校验失败（该源文件被改动）")
-            os.replace(tmp, dst)
-            return dst
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            _segmented_fetch(sources, tmp, total, progress)
         except Exception as e:
             last_err = e
-            for f in (tmp,):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+    if not os.path.isfile(tmp) or (total and os.path.getsize(tmp) != total):
+        # 分段不行就退回单连接，逐源试
+        for u in sources:
+            try:
+                _fetch(u, tmp, total, progress)
+                break
+            except Exception as e:
+                last_err = e
                 try:
-                    os.remove(f)
+                    os.remove(tmp)
                 except OSError:
                     pass
-            _drop_parts(tmp)
-            continue
-    raise RuntimeError(f"下载失败：{last_err}")
+
+    if total and os.path.getsize(tmp) != total:
+        raise RuntimeError(f"大小不符（{os.path.getsize(tmp)}/{total}）：{last_err}")
+    if src_digest and sha256_of(tmp) != src_digest:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise RuntimeError("校验失败（该源文件被改动）")
+    os.replace(tmp, dst)
+    return dst
 
 
 # --------------------------------------------------------------------------
