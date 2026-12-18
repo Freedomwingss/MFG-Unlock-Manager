@@ -1,4 +1,4 @@
-# MFG Unlock Manager · v1.1.6
+# MFG Unlock Manager · v1.1.7
 
 给 Steam 游戏一键安装 / 卸载 **MFGAdaUnlock-RenoDx**（RTX 40 系解锁 DLSS 3×–6× 多帧生成）的本地工具，Web 界面。
 
@@ -48,6 +48,13 @@
 | 面板会点名其它帧生成 mod | 扫描同目录 OptiScaler / dlssg-to-fsr3 / DLSS Enabler / Uniscaler，详情页与报告标黄 |
 | 独立版日志 `MFGUnlock-Core.log` | 加入插件文件清单（卸载清扫 + 报告读取） |
 | `MFGUnlock-Streamline` 可放在插件旁或上两级 | 安装仍写 exe 目录；上游会自己找 |
+
+## 同步到 1.13 的部分（Reflex 2 Frame Warp）
+
+- 上游 1.13 新增 Reflex 2 Frame Warp（D3D12 + Streamline，实验性、默认关），依赖 NVIDIA 签名的 `nvngx_latewarp.dll`。上游不提供该文件，我们也不提供：不能把 NVIDIA 的二进制打进 release 分发，且文件必须由 NVIDIA 签名。
+- 管理器只做**本机状态检查**（`find_latewarp`）：按上游同样的顺序找 `[FrameWarp] RuntimePath` → exe 旁 → 各 Steam 库里的 THE FINALS；详情页与报告显示「开关 / 运行时是否找到」，报告给出获取途径。
+- 新增读取的配置：`[FrameWarp] Enabled / RuntimePath / MaxDegrees / MaxLeadMs / KeepHud / Debug`、`[Panel] WindowScale`、`[MFGUNLOCK] EarlyLoad`。
+- 文件清单补 `MFGUnlock-Core.ini`、`MFGUnlock-FrameWarp-trace.csv`，卸载时一并清理。
 
 ## 安装清单与卸载
 

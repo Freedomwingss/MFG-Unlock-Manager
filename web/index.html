@@ -576,6 +576,9 @@ function renderDetail() {
           : "未就绪 · 自备 nvngx_dlssnr.dll 放到 exe 目录"
       }</td></tr>
       ${(!g.sl && g.slHave < g.slNeed && g.verdict !== "no" && g.verdict !== "native") ? `<tr><td data-tip="插件自带的 Streamline 2.14.16 运行库，缺了「添加帧生成」跑不起来">Streamline 文件</td><td class="${g.slHave >= g.slNeed ? "v-ok" : "v-warn"}">${g.slHave}/${g.slNeed}${g.slHave >= g.slNeed ? " · " + (g.slLocal ? "MFGUnlock-Streamline" : "游戏自带") : ` · <a class="extra-link" href="javascript:;" onclick="actStreamline(); return false;">补齐</a>`}</td></tr>` : ""}
+      ${(g.frameWarp || g.latewarp) ? `<tr><td data-tip="1.13 的 Reflex 2 Frame Warp：把即将显示的那一帧朝鼠标转过去，降低转向延迟<br>需要 NVIDIA 签名的 nvngx_latewarp.dll，上游不分发">Frame Warp</td><td class="${g.latewarp ? "v-ok" : "v-warn"}">${
+        (g.frameWarp ? "已开启" : "未开启") + " · " + (g.latewarp ? "运行时已找到" : "缺 nvngx_latewarp.dll（需自备）")
+      }</td></tr>` : ""}
       <tr><td data-tip="硬件加速 GPU 计划。DLSS 帧生成必须开启，否则游戏接请求但不产帧">HAGS</td><td class="${g.hags ? "v-ok" : "v-bad"}">${g.hags ? "已开启" : "未开启 · 设置 → 系统 → 显示 → 显示卡 → 更改默认图形设置"}</td></tr>
       ${g.preAda ? `<tr><td data-tip="20/30 系要求插件在游戏启动 Streamline 之前加载">20/30 系</td><td class="v-warn">实验性支持 · 首次需启动游戏两次</td></tr>` : ""}
       <tr><td>主程序</td><td class="${g.arch === "x64" ? "v-ok" : "v-bad"}">${g.arch || "未知"}</td></tr>

@@ -239,6 +239,7 @@ class State:
         self.last_seen = time.time()
         self.exiting = False
         self.cfg = core.load_config()
+        core.LIB_HINT[:] = list(self.cfg.get("libraries", []))
 
     # ---------- 进度 ----------
     def set_progress(self, kind="", text="", done=0, total=0, busy=False):
@@ -274,6 +275,9 @@ class State:
             "otherDlss5": list(g.other_dlss5 or []),
             "optiscaler": g.optiscaler or "",
             "standalone": g.standalone or "",
+            "latewarp": bool(g.latewarp),
+            "latewarpPath": g.latewarp or "",
+            "frameWarp": bool(g.fw_on),
             "otherMods": list(g.other_mods or []),
             "manual": os.path.normcase(g.path) in {
                 os.path.normcase(x) for x in (self.cfg.get("manual") or [])},
@@ -1369,6 +1373,15 @@ def build_report(game):
             "  —— 本插件的 NR 默认让位（[DLSS5] Coexist=0）")
     add("")
 
+    add("[Reflex 2 Frame Warp]")
+    add(f"  开关        {'已开启（[FrameWarp] Enabled=1）' if game.fw_on else '未开启（默认关，实验性）'}")
+    if game.latewarp:
+        add(f"  运行时      找到 nvngx_latewarp.dll：{game.latewarp}")
+    else:
+        add("  运行时      未找到 —— NVIDIA 的签名运行时，上游不提供也不分发；")
+        add("              自备后放 exe 旁，或设 [FrameWarp] RuntimePath；也可装免费的 THE FINALS 借它自带的那份")
+    add("")
+
     add("[插件设置]")
     add(f"  文件        {core.INI_FILE}" + ("" if mfg_ini else "（不存在，插件用默认值）"))
     if mfg_ini:
@@ -1462,6 +1475,9 @@ def build_report(game):
     if "closed unexpectedly" in all_txt:
         tips.append("「上次会话异常结束」是 1.11 之前的误报（Unreal / 反作弊进程强杀导致），"
                     "更新插件后消失，不影响实际帧生成")
+    if game.fw_on and not game.latewarp:
+        tips.append("Frame Warp 已开但没找到 nvngx_latewarp.dll：这是 NVIDIA 签名运行时，插件不自带——"
+                    "放到 exe 目录或设 [FrameWarp] RuntimePath，也可以装免费的 THE FINALS（插件会自动去它的目录找）")
     if not game.nr_path:
         tips.append("要 DLSS 5 神经渲染：把自备的 " + core.NR_DLL +
                     " 放到 exe 目录（上游不提供下载），再到面板 DLSS 5 页打开并重启游戏")

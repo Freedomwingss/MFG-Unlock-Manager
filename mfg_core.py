@@ -80,6 +80,8 @@ MOD_FILES = (
     "MFGAdaUnlock-crash.txt",         # 崩溃记录（1.10，CrashDump=1）
     "sl.log",                          # Streamline 自己的日志（1.10，StreamlineLog=1）
     "MFGUnlock-Core.log",              # 独立版自己的日志（1.12.2）
+    "MFGUnlock-Core.ini",              # 独立版自己的配置（1.13）
+    "MFGUnlock-FrameWarp-trace.csv",   # Frame Warp 调试轨迹（1.13）
 )
 
 # 1.10.1 起面板可把 Streamline 运行时装到游戏目录的这个子文件夹
@@ -112,6 +114,10 @@ METHODS = ("DLSS-G", "XeMFG", "XeMFG DLSS-G")
 
 # 1.12 的 DLSS 5 神经渲染：上游不提供、也不下载这个运行时，玩家自备
 NR_DLL = "nvngx_dlssnr.dll"
+
+# 1.13 的 Reflex 2 Frame Warp：NVIDIA 的签名运行时，上游同样不提供、不分发
+LATEWARP_DLL = "nvngx_latewarp.dll"
+LIB_HINT = []          # 由界面层填入 Steam 库列表，供查找 THE FINALS 用
 
 # OptiScaler 会接管 DLSS / 帧生成，把游戏的 nvngx_* 换成自己的代理
 OPTISCALER_MARKS = ("optiscaler.ini", "optiscaler.log")
@@ -425,6 +431,8 @@ class Game:
     optiscaler: str = ""                            # "active" 装了 / "leftover" 只剩配置
     standalone: str = ""                            # 独立版用的代理名（空 = 没装独立版）
     other_mods: list = field(default_factory=list)  # 同目录其它帧生成 mod
+    latewarp: str = ""                              # nvngx_latewarp.dll 的位置（本机）
+    fw_on: bool = False                             # [FrameWarp] Enabled
     nr_path: str = ""                               # DLSS 5 神经渲染运行时位置
     other_dlss5: list = field(default_factory=list) # 同目录其它 DLSS 5 插件
 
@@ -847,7 +855,10 @@ INI_SECTION_KEYS = {
     "adapters": ("DlssSr", "FidelityFX"),        # XeMFG 的输入开关
     "dlssg": ("LiveSwitch", "StreamlineFolder", "DlssFrameGenerationPreset",
               "HostVulkan", "HostGameReflex"),   # 1.12.2 新增 LiveSwitch 等
-    "panel": ("Window", "WindowKey", "WindowModifier"),   # 悬浮面板（1.12.2）
+    "panel": ("Window", "WindowKey", "WindowModifier", "WindowScale"),   # 悬浮面板（1.12.2/1.13）
+    "framewarp": ("Enabled", "RuntimePath", "MaxDegrees", "MaxLeadMs", "KeepHud",
+                  "Debug"),                      # Reflex 2 Frame Warp（1.13）
+    "mfg unlock": ("EarlyLoad",),                # 独立版早加载（1.13）
 }
 
 # NR 在哪儿跑（[DLSS5] HookPoint）
@@ -974,6 +985,38 @@ def detect_optiscaler(exe_dir):
         return "active"
     if any(m in low for m in OPTISCALER_MARKS):
         return "leftover"
+    return ""
+
+
+def find_latewarp(exe_dir, ini=None, libraries=()):
+    """找 nvngx_latewarp.dll。只看本机已有文件，绝不下载、不打包分发。
+
+    顺序与上游一致：RuntimePath → 插件/exe 旁 → 各 Steam 库里的 THE FINALS。
+    """
+    rp = ""
+    for k, v in (ini or {}).items():
+        if k.lower().endswith(".runtimepath") and "framewarp" in k.lower():
+            rp = (v or "").strip().strip('"')
+    if rp:
+        if os.path.isfile(rp):
+            return rp
+        cand = os.path.join(rp, LATEWARP_DLL)
+        if os.path.isfile(cand):
+            return cand
+    if exe_dir:
+        p = os.path.join(exe_dir, LATEWARP_DLL)
+        if os.path.isfile(p):
+            return p
+    for lib in list(libraries or ()) + list(LIB_HINT):
+        if not lib or not os.path.isdir(lib):
+            continue
+        finals = os.path.join(lib, "THE FINALS")
+        if not os.path.isdir(finals):
+            continue
+        for root, dirs, files in os.walk(finals):
+            dirs[:] = [d for d in dirs if d.lower() not in ("content", "paks", "saved")]
+            if LATEWARP_DLL in (f.lower() for f in files):
+                return os.path.join(root, LATEWARP_DLL)
     return ""
 
 
@@ -1168,6 +1211,8 @@ def judge(gpu, game):
     game.optiscaler = detect_optiscaler(game.exe_dir)
     game.standalone = installed_standalone(game)
     game.other_mods = other_fg_mods(game.exe_dir)
+    game.latewarp = find_latewarp(game.exe_dir, game.ini, game.libraries if hasattr(game, "libraries") else ())
+    game.fw_on = str((game.ini or {}).get("FRAMEWARP.Enabled", "0")).strip() == "1"
     game.other_dlss5 = other_dlss5_addons(game.exe_dir)
     game.nr_path = find_nr_runtime(game.exe_dir, game.ini)
     gver = game.dlssg_version()

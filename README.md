@@ -58,6 +58,7 @@
 - **性能覆盖层**：游戏里 Shift+F10 开关，看输出/游戏帧率、帧时间、1% low、延迟，不开零开销
 - **DLSS 5 神经渲染**：1.12 起插件能跑 NR，工具会检查你自备的 `nvngx_dlssnr.dll` 是否就位、面板里开没开、有没有别的 DLSS 5 插件抢位（Ctrl+F8 / Ctrl+F7 游戏内开关与对比）
 - **诊断升级**：报告会检查 HAGS、20/30 系早加载、重复插件，并读取插件自己的卡死/崩溃/Streamline 日志
+- **Reflex 2 Frame Warp（1.13，实验性）**：管理器检查本机有没有 `nvngx_latewarp.dll`（它自己找、你放 exe 旁、或装免费的 THE FINALS 借它的），并显示 Frame Warp 开关状态；**这个 DLL 是 NVIDIA 的签名运行时，本工具和上游都不打包、不分发**
 - **两种装法**：默认装 ReShade + 插件（`renodx-mfgunlock.addon64`）；右键「装成独立版（免 ReShade）」则用 1.12.2 的单文件 `mfgunlock-standalone.dll`，改名成 `dxgi/winmm/dinput8/version.dll` 放进去，自带 ReShade 核心
 - **右键菜单**：打开目录、本地安装、下载 Streamline / Intel 运行库、装成独立版、生成报告、备份、从列表移除
 - **Streamline / Intel 运行库一键补齐**：面板里那两个会弹 CMD 的助手换成内置下载——走镜像、只取需要的文件（Streamline 约 5 MB、Intel 两个 DLL 约 13 MB），不拉 276 MB / 73 MB 的完整 SDK
@@ -111,4 +112,4 @@ MIT。随便用、改、分发，保留版权声明即可。
 
 ---
 
-<sub>v1.1.6 · 技术细节见 [docs/TECHNICAL.md](docs/TECHNICAL.md)</sub>
+<sub>v1.1.7 · 技术细节见 [docs/TECHNICAL.md](docs/TECHNICAL.md)</sub>
