@@ -1,4 +1,4 @@
-# MFG Unlock Manager · v1.1.7
+# MFG Unlock Manager · v1.1.8
 
 给 Steam 游戏一键安装 / 卸载 **MFGAdaUnlock-RenoDx**（RTX 40 系解锁 DLSS 3×–6× 多帧生成）的本地工具，Web 界面。
 
@@ -48,6 +48,16 @@
 | 面板会点名其它帧生成 mod | 扫描同目录 OptiScaler / dlssg-to-fsr3 / DLSS Enabler / Uniscaler，详情页与报告标黄 |
 | 独立版日志 `MFGUnlock-Core.log` | 加入插件文件清单（卸载清扫 + 报告读取） |
 | `MFGUnlock-Streamline` 可放在插件旁或上两级 | 安装仍写 exe 目录；上游会自己找 |
+
+## 同步到 2.0–2.1.1 的部分
+
+| 上游变化 | 管理器怎么处理 |
+|---|---|
+| 2.0：没有 DLSS 的游戏也能加帧生成 / DLAA（实验，走 FSR2/XeSS/画面估算） | 没有 DLSS/帧生成的 64 位游戏不再一律判「不支持」，新判定 `可试加帧生成（实验）`，归到「需额外设置」；理由写明步骤与限制 |
+| 2.0：Streamline 目录新增两个文件（`sl.dlss.dll`、`nvngx_dlss.dll`，约 36 MB） | `STREAMLINE_FILES` 6 → 8；老用户 `n/8` 会提示补齐 |
+| 2.1：32 位 DX9/DX11 游戏可跑（DXVK + `vulkan-1.dll` + `MFGUnlock-Helper64`） | 32 位游戏不再判「不支持」，新判定 `32 位 · 需 DXVK 方案`；右键或详情页「安装 32 位方案」自动下 `mfgunlock-32bit.zip`（8.4 MB）与 DXVK x32（18.7 MB），按导入表选 `d3d9.dll` 或 `d3d11.dll + dxgi.dll`；**同名文件已存在就中止不覆盖** |
+| 2.1：`MFGUnlock32.log`、`MFGUnlock-Helper64` 目录 | 纳入卸载清单 |
+| 2.1.1：更新后需与助手目录成套替换 | 管理器每次取最新 release，不存在混用 |
 
 ## 同步到 1.13 的部分（Reflex 2 Frame Warp）
 

@@ -31,6 +31,8 @@ VERDICT_TEXT = {
     core.V_NEED_DLL: "需替换 DLSS-G",
     core.V_XEMFG: "仅 XeMFG 后端",
     core.V_FORCE: "需强制帧生成",
+    core.V_TRY: "可试加帧生成（实验）",
+    core.V_32: "32 位 · 需 DXVK 方案",
     core.V_NATIVE: "50 系原生支持",
     core.V_NO: "不支持",
 }
@@ -843,6 +845,20 @@ def job_standalone(path):
         ST.set_progress("done" if ok else "error", msg, 0, 0, False)
     except Exception as e:
         ST.set_progress("error", f"独立版安装失败：{e}", 0, 0, False)
+
+
+def job_install32(path):
+    g = find_game(path)
+    if not g:
+        ST.set_progress("error", "找不到该游戏", 0, 0, False)
+        return
+    try:
+        rel = ST.plugin or core.fetch_latest_release()
+        ST.set_progress("x32", "正在下载 32 位方案（含 DXVK，约 27 MB）…", 0, 0, True)
+        ok, msg = core.install_32bit(g, rel, ST.push_progress)
+        ST.set_progress("done" if ok else "error", msg, 0, 0, False)
+    except Exception as e:
+        ST.set_progress("error", f"32 位方案安装失败：{e}", 0, 0, False)
 
 
 def job_intel(path):
@@ -1871,6 +1887,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True})
             elif u.path == "/api/standalone":
                 spawn(job_standalone, path)
+                self._json({"ok": True})
+            elif u.path == "/api/install32":
+                spawn(job_install32, path)
                 self._json({"ok": True})
             elif u.path == "/api/intel":
                 spawn(job_intel, path)

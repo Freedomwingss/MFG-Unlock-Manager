@@ -139,7 +139,8 @@
   .row .tag{font-size:.7rem; padding:.16rem .48rem; border-radius:999px;
     border:1px solid var(--line); color:var(--mut); white-space:nowrap; flex:none}
   .tag.full{color:#9fe870; border-color:transparent; background:rgba(108,203,95,.14)}
-  .tag.needdll,.tag.xemfg,.tag.force{color:#fce100; border-color:transparent; background:rgba(252,225,0,.12)}
+  .tag.needdll,.tag.xemfg,.tag.force,.tag.try{color:#fce100; border-color:transparent; background:rgba(252,225,0,.12)}
+  .tag.x32{color:#8fd6ff; border-color:transparent; background:rgba(76,194,255,.14)}
   .tag.inst{color:#8fd6ff; border-color:transparent; background:rgba(76,194,255,.14)}
   .tag.upd{color:#9fdcff; border-color:rgba(76,194,255,.35); background:rgba(76,194,255,.16);
     display:inline-flex; align-items:center; gap:.24rem}
@@ -154,7 +155,8 @@
   .sect{margin:.95rem 0 .3rem; color:var(--mut); font-size:.7rem;
     letter-spacing:.08em; text-transform:uppercase}
   .verdict{font-size:.94rem; font-weight:600; margin-bottom:.2rem}
-  .verdict.full{color:var(--ok)} .verdict.needdll,.verdict.xemfg,.verdict.force{color:var(--warn)}
+  .verdict.full{color:var(--ok)} .verdict.needdll,.verdict.xemfg,.verdict.force,.verdict.try{color:var(--warn)}
+  .verdict.x32{color:#8fd6ff}
   .verdict.no{color:var(--err)} .verdict.native{color:var(--mut)}
   .reason{color:var(--mut); font-size:.79rem; line-height:1.55}
   table.checks{width:100%; border-collapse:collapse; font-size:.81rem}
@@ -466,7 +468,7 @@ function visible() {
   return games.filter(g => {
     // 「原生支持」只收自带帧生成的；需要动一步的（换 DLL / 强制 / 只走 XeMFG）单列
     if (filter === "ok" && (g.manual || g.verdict !== "full")) return false;
-    if (filter === "work" && (g.manual || !["needdll", "xemfg", "force"].includes(g.verdict))) return false;
+    if (filter === "work" && (g.manual || !["needdll", "xemfg", "force", "try", "x32"].includes(g.verdict))) return false;
     if (filter === "manual" && !g.manual) return false;
     if (filter === "inst" && !g.installed) return false;
     if (q && !(g.name.toLowerCase().includes(q) || g.dir.toLowerCase().includes(q))) return false;
@@ -520,7 +522,7 @@ function escapeHtml(s) {
 }
 
 function renderStats() {
-  const ok = games.filter(g => ["full", "needdll", "xemfg", "force"].includes(g.verdict)).length;
+  const ok = games.filter(g => ["full", "needdll", "xemfg", "force", "try"].includes(g.verdict)).length;
   const inst = games.filter(g => g.installed).length;
   $("#sTotal").textContent = games.length;
   $("#sOk").textContent = ok;
@@ -538,7 +540,7 @@ function selectGame(g) {
 function refreshButtons() {
   if (!sel) return;
   const g = sel;
-  const can = ["full", "needdll", "xemfg", "force"].includes(g.verdict);
+  const can = ["full", "needdll", "xemfg", "force", "try"].includes(g.verdict);
   const b = $("#btnInstall");
   b.textContent = g.installed ? "重新安装 / 更新" : "一键安装";
   b.disabled = !can;
@@ -559,6 +561,7 @@ function renderDetail() {
     <div class="sect">判定</div>
     <div class="verdict ${g.verdict}">${escapeHtml(g.verdictText)}</div>
     <div class="reason">${escapeHtml(g.reason || "")}</div>
+    ${g.verdict === "x32" ? `<a class="extra-link" href="javascript:;" onclick="actInstall32(); return false;">安装 32 位方案（DXVK，约 27 MB）↗</a>` : ""}
     ${g.extraUrl ? `<a class="extra-link" href="javascript:;" onclick="openLink('${g.extraUrl}', ' 额外组件'); return false;">下载额外组件 ${escapeHtml(g.extraName || "")} ↗</a>` : ""}
     <div class="sect">检查项</div>
     <table class="checks">
@@ -632,7 +635,7 @@ async function doAddGame() {
   try {
     const r = await api("/api/addgame", { method: "POST", body: {} });
     if (!r.ok) { toast(r.error || "添加失败", "err"); return; }
-    const usable = ["full", "needdll", "xemfg", "force"].includes(r.game.verdict);
+    const usable = ["full", "needdll", "xemfg", "force", "try"].includes(r.game.verdict);
     lastSig = "";
     if (!usable) {                      // 判定不支持，切到「手动添加」才看得到
       filter = "manual";
@@ -699,6 +702,14 @@ async function actReport() {
                : (r.error || "生成失败"), r.ok ? "ok" : "err");
   } catch (e) { toast(e.message, "err"); }
 }
+async function actInstall32() {
+  if (!sel || busy) return;
+  try {
+    const r = await api("/api/install32", { method: "POST", body: { path: sel.path } });
+    if (!r.ok) toast(r.error || "无法开始安装", "err");
+  } catch (e) { toast(e.message, "err"); }
+}
+
 async function actStandalone() {
   if (!sel || busy) return;
   try {
@@ -770,6 +781,7 @@ const CTX_ITEMS = [
   ["下载 Streamline 文件", actStreamline],
   ["下载 Intel 运行库", actIntel],
   ["装成独立版（免 ReShade）", actStandalone],
+  ["安装 32 位方案（DXVK）", actInstall32],
   ["生成报告", actReport],
   ["备份目录", actBackup],
   ["-", null],

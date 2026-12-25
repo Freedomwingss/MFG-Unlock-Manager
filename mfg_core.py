@@ -19,7 +19,9 @@ import sys
 import tempfile
 import time
 import urllib.error
+import tarfile
 import urllib.request
+import zipfile
 import zlib
 from dataclasses import dataclass, field
 
@@ -82,6 +84,7 @@ MOD_FILES = (
     "MFGUnlock-Core.log",              # 独立版自己的日志（1.12.2）
     "MFGUnlock-Core.ini",              # 独立版自己的配置（1.13）
     "MFGUnlock-FrameWarp-trace.csv",   # Frame Warp 调试轨迹（1.13）
+    "MFGUnlock32.log",                 # 32 位方案日志（2.1）
 )
 
 # 1.10.1 起面板可把 Streamline 运行时装到游戏目录的这个子文件夹
@@ -92,9 +95,11 @@ STREAMLINE_VERSION = "2.14.16"
 STREAMLINE_FILES = (
     "sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll",
     "sl.reflex.dll", "sl.pcl.dll", "nvngx_dlssg.dll",
+    # 2.0 起：无 DLSS 游戏里跑 DLSS/DLAA 需要这两个
+    "sl.dlss.dll", "nvngx_dlss.dll",
 )
 STREAMLINE_LICENSE = "license.txt"
-MOD_DIRS = (STREAMLINE_DIR,)
+MOD_DIRS = (STREAMLINE_DIR, "MFGUnlock-Helper64")   # MFGUnlock-Helper64：2.1 的 32 位助手目录
 HANG_FILE = "MFGAdaUnlock-hang.txt"
 CRASH_FILE = "MFGAdaUnlock-crash.txt"
 INI_FILE = "MFGAdaUnlock.ini"
@@ -399,6 +404,8 @@ V_FULL = "full"
 V_NEED_DLL = "needdll"
 V_XEMFG = "xemfg"
 V_FORCE = "force"       # 无原生帧生成，但可用「Add frame generation」强制开启（1.10+）
+V_TRY = "try"           # 2.0：完全没有 DLSS/帧生成，可试「无 DLSS 加帧生成」（实验）
+V_32 = "x32"            # 2.1：32 位游戏，需要 DXVK + 32 位方案（实验）
 V_NATIVE = "native"
 V_NO = "no"
 
@@ -462,6 +469,10 @@ class Release:
     standalone_size: int = 0
     standalone_digest: str = ""
     standalone_name: str = ""
+    # 2.1 起：32 位游戏用的 zip（vulkan-1.dll + MFGUnlock-Helper64）
+    win32_url: str = ""
+    win32_size: int = 0
+    win32_digest: str = ""
 
 
 # --------------------------------------------------------------------------
@@ -1219,8 +1230,11 @@ def judge(gpu, game):
     fam = gpu.family
 
     if game.arch == "x86":
-        game.verdict = V_NO
-        game.reason = "32 位游戏 —— 插件只有 64 位版本"
+        game.verdict = V_32
+        game.reason = ("32 位游戏：2.1 起有实验性方案 —— 通过 DXVK 让老游戏走 Vulkan，"
+                       "再由 64 位助手在旁边生成帧。需要：DX9 或 DX11、无抗作弊、"
+                       "下载 DXVK 的 x32 文件 + mfgunlock-32bit.zip，放 exe 旁；"
+                       "右键「安装 32 位方案（DXVK）」可以自动装好")
         return
     if not game.exe:
         game.verdict = V_NO
@@ -1326,7 +1340,11 @@ def judge(gpu, game):
                            "两者不要同时用——想试本插件，先移走 OptiScaler"
                            "（OptiScaler.ini / OptiScaler.log / OptiScaler 文件夹和它的代理 DLL），重扫后再装")
         else:
-            game.reason = "未检测到 DLSS / XeSS 帧生成组件"
+            game.verdict = V_TRY
+            game.reason = ("没有 DLSS / 帧生成：2.0 起可实验性地「无 DLSS 加帧生成」——"
+                           "从画面与引擎数据里找深度和运动，FSR2/XeSS 游戏效果最好，"
+                           "纯画面也能出帧与 DLAA。需装插件后开面板「Add frame generation」并补齐 Streamline 文件；"
+                           "离线单机先试，抗作弊游戏别用")
         return
 
     game.verdict = V_NO
@@ -1409,13 +1427,15 @@ def fetch_latest_release(timeout=25):
     )
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = json.load(r)
-    addon = standalone = None
+    addon = standalone = win32 = None
     for a in data.get("assets", []):
         name = a.get("name", "").lower()
         if name.endswith(".addon64"):
             addon = a
         elif "standalone" in name and name.endswith(".dll"):
             standalone = a
+        elif "32bit" in name and name.endswith(".zip"):
+            win32 = a
     if not addon:
         raise RuntimeError("release 中未找到 .addon64 资产")
     return Release(
@@ -1429,6 +1449,9 @@ def fetch_latest_release(timeout=25):
         standalone_size=(standalone or {}).get("size", 0),
         standalone_digest=((standalone or {}).get("digest") or "").replace("sha256:", ""),
         standalone_name=(standalone or {}).get("name", ""),
+        win32_url=(win32 or {}).get("browser_download_url", ""),
+        win32_size=(win32 or {}).get("size", 0),
+        win32_digest=((win32 or {}).get("digest") or "").replace("sha256:", ""),
     )
 
 
@@ -1807,6 +1830,11 @@ def download_release(rel, progress=None, kind="addon"):
         src_url, src_size, src_digest = (rel.standalone_url, rel.standalone_size,
                                          rel.standalone_digest)
         fname = STANDALONE_NAME
+    elif kind == "win32":
+        if not rel.win32_url:
+            raise RuntimeError("这个版本没有 32 位包")
+        src_url, src_size, src_digest = rel.win32_url, rel.win32_size, rel.win32_digest
+        fname = "mfgunlock-32bit.zip"
     else:
         src_url, src_size, src_digest = rel.url, rel.size, rel.digest
         fname = ADDON_NAME
@@ -2127,6 +2155,94 @@ def install_standalone(game, src):
                           "想换回 ReShade 版：先卸载，再点一次「一键安装」")
     return False, ("dxgi / winmm / dinput8 / version 都已被占用，"
                    "请先移除占用的代理 DLL，或改用 ReShade 版")
+
+
+def dxvk_asset(timeout=20):
+    """DXVK 最新版 tar.gz（只取里面的 x32 DLL）"""
+    u = "https://api.github.com/repos/doitsujin/dxvk/releases/latest"
+    d = json.load(urllib.request.urlopen(
+        _request(u, {"Accept": "application/vnd.github+json"}), timeout=timeout))
+    for a in d.get("assets", []):
+        if a.get("name", "").lower().endswith(".tar.gz"):
+            return a["browser_download_url"], a.get("size", 0), d.get("tag_name", "")
+    raise RuntimeError("DXVK 发布里没找到 tar.gz")
+
+
+def download_dxvk_x32(pick, progress=None):
+    """下载 DXVK 并按需取出 x32 下的 dll，返回 {文件名: 字节}"""
+    url0, size, tag = dxvk_asset()
+    ranked = rank_sources(url0)
+    if not ranked:
+        raise RuntimeError("DXVK 所有下载源都不可达")
+    sources = [u for u, _sp in ranked]
+    tmp = os.path.join(tempfile.gettempdir(), f"dxvk-{tag}.tar.gz")
+    total = size or _remote_size(sources[0])
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    _segmented_fetch(sources, tmp, total, progress, workers=12)
+    out = {}
+    want = {f"x32/{n}" for n in pick}
+    with tarfile.open(tmp, "r:gz") as tf:
+        for m in tf.getmembers():
+            parts = m.name.replace("\\", "/").split("/")
+            base = "/".join(parts[-2:]) if len(parts) >= 2 else m.name
+            if base in want and m.isfile():
+                f = tf.extractfile(m)
+                if f:
+                    out[parts[-1]] = f.read()
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    missing = [n for n in pick if n not in out]
+    if missing:
+        raise RuntimeError(f"DXVK {tag} 里缺：" + "、".join(missing))
+    return out
+
+
+def install_32bit(game, rel, progress=None):
+    """2.1 的 32 位方案：vulkan-1.dll + MFGUnlock-Helper64 + DXVK x32
+
+    不覆盖游戏目录里已有的同名文件；装完还需要用户手动跑一次
+    MFGUnlock-Helper64\\MFGUnlockHelper64.exe 让助手去下 NVIDIA 的 Streamline。
+    """
+    if game.arch != "x86":
+        return False, "这不是 32 位游戏，用「一键安装」即可"
+    exe_dir = game.exe_dir
+    if not exe_dir or not os.path.isdir(exe_dir):
+        return False, "找不到 exe 目录"
+    imps = pe_imports(game.exe)
+    pick = ["d3d9.dll"] if "d3d9.dll" in imps else ["d3d11.dll", "dxgi.dll"]
+    need = ["vulkan-1.dll", os.path.join("MFGUnlock-Helper64", "MFGUnlockHelper64.exe"),
+            os.path.join("MFGUnlock-Helper64", "winmm.dll")] + pick
+    clash = [n for n in need if os.path.exists(os.path.join(exe_dir, n))]
+    if clash:
+        return False, ("这些文件已在游戏目录里，为避免覆盖别的 mod 已中止：\n"
+                       + "\n".join(clash))
+    zp = download_release(rel, progress, kind="win32")
+    dx = download_dxvk_x32(pick, progress)
+    files = []
+    with zipfile.ZipFile(zp) as z:
+        for n in z.namelist():
+            if n.lower().endswith("readme.txt") or n.lower().endswith("licenses.txt"):
+                continue
+            data = z.read(n)
+            dst = os.path.join(exe_dir, n.replace("/", os.sep))
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst, "wb") as f:
+                f.write(data)
+            files.append((dst, ""))
+    for n, data in dx.items():
+        dst = os.path.join(exe_dir, n)
+        with open(dst, "wb") as f:
+            f.write(data)
+        files.append((dst, ""))
+    mark_installed(game, files=files, dirs=[os.path.join(exe_dir, "MFGUnlock-Helper64")])
+    return True, ("已装 32 位方案（DXVK：" + "、".join(pick) + "）\n"
+                  "下一步：运行一次 MFGUnlock-Helper64\\MFGUnlockHelper64.exe，"
+                  "让它下载 NVIDIA 的 Streamline 文件，然后启动游戏")
 
 
 def install_streamline(game, files):
